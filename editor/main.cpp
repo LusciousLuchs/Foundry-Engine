@@ -4,6 +4,7 @@
 // (fscene, a text editor, Claude) appear live. P toggles a first-person play-test with collision and trigger events.
 // --render: applies -c commands, draws the scene through its saved camera, writes a screenshot and exits (nothing is
 // saved unless --save).
+#include "editor2d.hpp"
 #include "compat/raylib.hpp"
 #include "scene/Collision.hpp"
 #include "scene/Scene.hpp"
@@ -214,9 +215,11 @@ int main(int argc, char** argv) {
         else { std::fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
     if (ed.path.empty()) {
-        std::fprintf(stderr, "usage: foundry_editor <scene.fscene> [-c cmd]... [--render out.ppm] [--size WxH] [--select name] [--save] [--play]\n");
+        std::fprintf(stderr, "usage: foundry_editor <scene.fscene | level.fmap> [-c cmd]... [--render out.ppm] [--size WxH] [--select name] [--save] [--play]\n");
         return 2;
     }
+    if (ed.path.size() > 5 && ed.path.compare(ed.path.size() - 5, 5, ".fmap") == 0)
+        return run2D({ed.path, renderOut, preselect, cmds, W, H, saveInRender, startPlay});   // 2D level
     const bool renderMode = !renderOut.empty();
     { size_t sl = ed.path.find_last_of("/\\"); ed.scene.setBaseDir(sl == std::string::npos ? "" : ed.path.substr(0, sl + 1)); }
 

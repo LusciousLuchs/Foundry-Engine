@@ -15,6 +15,7 @@ Lightweight, fast, good lighting, Vulkan only.
     render/     Renderer: ordered command list, pipeline cache, shaders, textures, render targets, GPU meshes,
                 sun shadow map, lights
     compat/     raylib-compatible API (math, window, input, 3D/2D drawing, shaders, textures, fonts, audio)
+    game2d/     2D game kit: sprite sheets, animation, TileMap + collision, camera follow, Map2D levels (.fmap), Mover2D (header-only)
     ui/         Dear ImGui backend (rlImGui-compatible entry points)
     scene/      text scene format, command interpreter, OBJ import, scene renderer
     editor/     live scene editor; tools/fscene.cpp is its command-line twin

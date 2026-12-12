@@ -1,0 +1,22 @@
+# Builds scenes/level1.fmap:  ./build/... see docs/EDITOR.md ("2D levels").  Tile ids: 1 grass 2 dirt 3 stone 4 brick 5 wood 6 spikes 7 water 8 ladder 9 crate
+resize 40 18
+sheet ../assets/sprites/tiles.png 16 16
+solid 1 2 3 4 5 9
+rect 0 15 39 15 1
+rect 0 16 39 17 2
+rect 0 0 0 14 3
+rect 39 0 39 14 3
+rect 8 12 11 12 5
+rect 14 9 17 9 5
+rect 21 11 24 11 4
+rect 27 8 30 8 5
+rect 33 12 35 14 9
+rect 18 15 19 15 6
+rect 31 15 32 17 7
+add spawn name=start pos=24,232 tex=../assets/sprites/hero.png size=12,14
+add sprite name=coin1 pos=150,168 size=8,8 tex=../assets/sprites/coin.png prop.value=1
+add sprite name=coin2 pos=240,136 size=8,8 tex=../assets/sprites/coin.png prop.value=1
+add sprite name=coin3 pos=392,120 size=8,8 tex=../assets/sprites/coin.png prop.value=5
+add sprite name=slime1 pos=300,229 size=10,8 tex=../assets/sprites/slime.png prop.ai=patrol
+add trigger name=exit pos=600,232 size=24,32 prop.action=nextLevel
+add marker name=hint pos=100,200 prop.text=Use_Space_to_jump

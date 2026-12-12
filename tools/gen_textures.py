@@ -55,3 +55,52 @@ for cy in (8, 56, 72, 120):
         yy, xx = np.ogrid[:N, :N]; metal[(yy - cy) ** 2 + (xx - cx) ** 2 <= 6] = (170, 176, 188)
 save("metal", metal)
 print("wrote 5 textures to assets/textures/")
+
+# ---- 2D art: a 16-tile sheet (8x2, 16px tiles) and a few sprites, saved in assets/sprites/
+def px(a, rgb): return np.array(rgb + (255,), np.uint8)
+def tile_img(fn):
+    t = np.zeros((16, 16, 4), np.uint8); fn(t); return t
+def fill(t, rgb): t[:, :] = px(t, rgb)
+def speckle(t, rgb, amt=14, seed=1):
+    r = np.random.default_rng(seed); n = r.integers(-amt, amt + 1, (16, 16, 1)); t[..., :3] = np.clip(t[..., :3].astype(int) + n, 0, 255)
+def grass(t): fill(t, (122, 82, 48)); speckle(t, 0); t[0:4, :] = px(t, (84, 170, 70)); t[3, ::2] = px(t, (60, 130, 50)); speckle(t, 0, 10, 2)
+def dirt(t): fill(t, (122, 82, 48)); speckle(t, 0, 16, 3); t[5, 3] = t[10, 11] = px(t, (90, 60, 36))
+def stone(t):
+    fill(t, (130, 132, 140)); speckle(t, 0, 10, 4); t[7, :] = px(t, (88, 90, 98)); t[15, :] = px(t, (88, 90, 98)); t[0:7, 7] = px(t, (88, 90, 98)); t[8:15, 3] = px(t, (88, 90, 98)); t[8:15, 11] = px(t, (88, 90, 98))
+def brick(t):
+    fill(t, (178, 78, 56)); speckle(t, 0, 12, 5)
+    for y in (3, 7, 11, 15): t[y, :] = px(t, (196, 190, 176))
+    for y, xs in ((0, (5,)), (4, (1, 9)), (8, (5, 13)), (12, (1, 9))): 
+        for x in xs: t[y:y + 3, x] = px(t, (196, 190, 176))
+def wood(t): fill(t, (160, 110, 60)); speckle(t, 0, 10, 6); t[:, 0] = t[:, 15] = px(t, (110, 70, 36)); t[7:9, :] = px(t, (120, 80, 44))
+def spikes(t):
+    for i in range(4):
+        for y in range(8, 16):
+            w = (y - 8) // 2 + 1
+            t[y, i * 4 + 2 - w // 2: i * 4 + 2 + (w + 1) // 2] = px(t, (190, 196, 206)) if y < 15 else px(t, (110, 114, 124))
+        t[15, :] = px(t, (110, 114, 124))
+def water(t): fill(t, (50, 110, 200)); t[:, :, 3] = 200; t[2, ::3] = px(t, (140, 190, 255)); t[2, ::3, 3] = 220; t[9, 1::4] = px(t, (110, 160, 235))
+def ladder(t): t[:] = 0; t[:, 3] = t[:, 12] = px(t, (150, 100, 52)); [t.__setitem__((y, slice(3, 13)), px(t, (176, 124, 66))) for y in (1, 5, 9, 13)]
+def crate(t): fill(t, (176, 128, 70)); t[0, :] = t[15, :] = t[:, 0] = t[:, 15] = px(t, (96, 62, 32)); [t.__setitem__((i, i), px(t, (110, 72, 38))) for i in range(16)]; [t.__setitem__((i, 15 - i), px(t, (110, 72, 38))) for i in range(16)]
+def sand(t): fill(t, (226, 204, 140)); speckle(t, 0, 14, 7)
+def snow(t): fill(t, (232, 240, 250)); speckle(t, 0, 6, 8); t[12:, :] = px(t, (122, 82, 48)); speckle(t, 0, 6, 9)
+def leaves(t): fill(t, (50, 130, 56)); speckle(t, 0, 20, 10); t[::5, ::5] = px(t, (30, 90, 40))
+def lava(t): fill(t, (220, 80, 20)); speckle(t, 0, 30, 11); t[3, ::3] = px(t, (255, 200, 60))
+def metalt(t): fill(t, (110, 118, 130)); t[0, :] = t[15, :] = t[:, 0] = t[:, 15] = px(t, (70, 76, 88)); t[3, 3] = t[3, 12] = t[12, 3] = t[12, 12] = px(t, (190, 196, 208))
+def glass(t): t[:] = 0; t[0, :] = t[15, :] = t[:, 0] = t[:, 15] = px(t, (160, 210, 230)); t[2:5, 2:5] = px(t, (210, 235, 245)); t[:, :, 3] = np.where(t[:, :, 3] == 0, 70, 255); t[..., :3] = np.where(t[..., 3:4] == 70, np.array([150, 200, 225]), t[..., :3])
+def door(t): fill(t, (90, 60, 36)); t[1:15, 2:14] = px(t, (122, 82, 48)); t[8, 11] = px(t, (240, 200, 70)); t[1:15, 7] = px(t, (90, 60, 36))
+sheet = np.zeros((32, 128, 4), np.uint8)
+for i, fn in enumerate([grass, dirt, stone, brick, wood, spikes, water, ladder, crate, sand, snow, leaves, lava, metalt, glass, door]):
+    sheet[(i // 8) * 16:(i // 8) * 16 + 16, (i % 8) * 16:(i % 8) * 16 + 16] = tile_img(fn)
+Image.fromarray(sheet).save("assets/sprites/tiles.png")
+def sprite(name, rows, pal):
+    a = np.zeros((len(rows), len(rows[0]), 4), np.uint8)
+    for y, r in enumerate(rows):
+        for x, ch in enumerate(r):
+            if ch != ".": a[y, x] = pal[ch] + (255,)
+    Image.fromarray(a).save(f"assets/sprites/{name}.png")
+sprite("hero", ["....rrrr....", "...rrrrrr...", "...ssssss...", "...sksskss..", "...ssssss...", "....bbbb....", "..bbbbbbbb..", "..sbbbbbbs..", "..sbbbbbbs..", "...bbbbbb...", "...bb..bb...", "...bb..bb...", "...kk..kk...", "..kkk..kkk.."],
+       {"r": (200, 50, 50), "s": (240, 200, 160), "k": (40, 40, 50), "b": (60, 110, 200)})
+sprite("coin", ["..yyyy..", ".yYYYYy.", "yYYwwYYy", "yYYwYYYy", "yYYwYYYy", "yYYYYYYy", ".yYYYYy.", "..yyyy.."], {"y": (200, 150, 20), "Y": (250, 210, 50), "w": (255, 250, 200)})
+sprite("slime", ["..........", "...gggg...", "..gggggg..", ".gGggggGg.", ".gwkggwkg.", "gggggggggg", "gggggggggg", ".gggggggg."], {"g": (90, 200, 90), "G": (130, 230, 130), "w": (255, 255, 255), "k": (20, 20, 30)})
+print("wrote tile sheet + sprites to assets/sprites/")

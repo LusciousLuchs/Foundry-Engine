@@ -55,7 +55,7 @@ if(WIN32)
     endif()
     add_library(foundry_scene_render STATIC engine/scene/SceneRender.cpp)
     target_link_libraries(foundry_scene_render PUBLIC foundry_scene foundry_compat)
-    add_executable(foundry_editor editor/main.cpp)
+    add_executable(foundry_editor editor/main.cpp editor/editor2d.cpp)
     target_link_libraries(foundry_editor PRIVATE foundry_scene_render)
     target_link_options(foundry_editor PRIVATE -mconsole)
     # Dear ImGui (vendored, MIT) + our renderer backend with rlImGui-compatible entry points

@@ -81,4 +81,14 @@ The editor is a 3D map editor and works for 2D games too (the `game2d` module an
 - **Gameplay entities:** `spawn` (player start, yaw from its rotation), `trigger` (invisible box volume), `marker` (named point). Any entity takes `prop.<name>=<value>` custom data (empty value removes it).
 - **Play-test (`P`, or `--play`):** first-person walk using `engine/scene/Collision.*` (`solidBoxes`, `Walker`/`stepWalker`, `triggersAt`, `findSpawn`). Trigger enter/exit and their props are logged. Esc/P returns to editing.
 - **Console extras:** `snap`, `mode`, `play`, `select <names>`, `assets [dir]`.
-- Sample map: `scenes/arena.script` (rebuild with `fscene scenes/arena.fscene --script scenes/arena.script`).
+- Sample 3D map: `scenes/arena.script` (rebuild with `fscene scenes/arena.fscene --script scenes/arena.script`).
+
+## 2D levels (`.fmap`)
+
+`foundry_editor.exe level.fmap` opens the 2D editor (any other extension opens the 3D one). A level is a tile layer plus free-placed objects, stored as text (`engine/game2d/Map2D.hpp` documents the format). Like the 3D editor, every change is saved at once, the file is watched for outside edits, and a console accepts the `Map2D` commands (`help` lists them), so Claude can build levels with `-c "rect 0 15 39 15 1"` style commands or a script: see `scenes/level1.script`.
+
+- **Tiles:** pick from the palette (`[` `]` cycle, Alt+click picks from the map). `B` brush, `X` erase, `F` flood fill, `R` rectangle (Shift = erase). `T` toggles the tile solid; `C` shows collision.
+- **Objects:** `O` place (`K` cycles sprite / spawn / trigger / marker), `V` select, drag to move, arrows nudge, Del, Ctrl+D. Every object has `pos` (centre), `size`, `rot`, `tex`, `color` and `prop.<name>` data.
+- **View:** wheel zoom, right/middle drag or Space+drag pan, Home fits the map. Ctrl+Z / Ctrl+Y undo and redo.
+- **Play-test (`P`):** a platformer mover (`Mover2D`) starts at the `spawn` object with gravity, jumping and tile collision; trigger enter/exit and their props are logged. The same `Map2D`, `TileMap`, `Mover2D` classes are what a game links against.
+- Art: `tools/gen_textures.py` writes a 16-tile sheet and sample sprites to `assets/sprites/`.

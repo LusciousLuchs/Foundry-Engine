@@ -1,8 +1,8 @@
 # Foundry Engine
 
-A lightweight C++20 3D game engine: Vulkan-only, with good
-lighting and solid-enough physics. Built so raylib games can be ported over
-incrementally.
+A lightweight C++20 game engine for 3D and 2D: Vulkan-only, with good
+lighting and solid-enough physics, a map editor for both, and a raylib-compatible
+API so raylib games can be ported over incrementally.
 
 ## Build
     cmake -B build && cmake --build build && ctest --test-dir build
