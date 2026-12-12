@@ -46,4 +46,8 @@ if(FD_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
     add_executable(fd_sim_tests tests/sim_tests.cpp)
     target_link_libraries(fd_sim_tests PRIVATE fd_sim)
     set_target_properties(fd_sim_tests PROPERTIES CXX_STANDARD 20)
+    # geometry dump for the Blender model builder: cmake --build build --target fd_dump && ./build/fd_dump blender/specs.json
+    add_executable(fd_dump tools/fd_dump.cpp)
+    target_link_libraries(fd_dump PRIVATE fd_sim)
+    set_target_properties(fd_dump PROPERTIES CXX_STANDARD 20)
 endif()
