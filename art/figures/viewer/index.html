@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Figure concepts</title>
+<meta name="claude:search" content="A 3D viewer comparing three original toy figure designs for a brick-building sandbox game: a jointed figure, a chunky figure and a slim figure, standing on a studded baseplate beside a brick height ruler. Drag to rotate, pick a figure to zoom to it, and compare heights, footprints, joints and grips. Character design concept sheet.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito+Sans:opsz,wght@6..12,400;6..12,700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1530);--ink:light-dark(#141a2e,#eef1fa);--soft:light-dark(#5a6178,#a9b1c9);--band:light-dark(#2a4fd6,#14245e);--band2:light-dark(#2344bd,#101d4d);--acc:#ff7a3d;--line:light-dark(#e3e6ef,#26305a);--chip:light-dark(#f2f4fa,#17204a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Nunito Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Fredoka,"Nunito Sans",system-ui,sans-serif;font-weight:600;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,5vw,50px)}
+h2{font-size:clamp(26px,3.4vw,34px);margin-bottom:18px}
+h3{font-size:24px}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header{background:var(--band);color:#fff}
+header p{margin:10px 0 0;max-width:62ch;color:#dfe6ff;font-size:17px}
+.stage{position:relative;margin-top:24px;border-radius:18px;overflow:hidden;background:var(--band2);height:clamp(340px,58vh,640px)}
+#view{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+#view:active{cursor:grabbing}
+#load{position:absolute;inset:0;display:grid;place-items:center;color:#dfe6ff;font-size:16px}
+.picks{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.picks button{font:600 16px Fredoka,system-ui,sans-serif;min-height:44px;padding:0 18px;border-radius:22px;border:2px solid rgba(255,255,255,.55);background:transparent;color:#fff;cursor:pointer}
+.picks button[aria-pressed=true]{background:#fff;color:#1d3aa8;border-color:#fff}
+.picks button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.hint{margin-left:auto;align-self:center;color:#c8d3ff;font-size:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px}
+.card{padding:22px;border-radius:16px;background:var(--chip)}
+.card .tag{display:inline-block;margin-left:8px;padding:2px 10px;border-radius:12px;background:var(--acc);color:#fff;font:600 14px Fredoka,system-ui,sans-serif;vertical-align:4px}
+.card p{margin:10px 0 14px;color:var(--soft)}
+.card dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:0}
+.card dt{color:var(--soft)}.card dd{margin:0;font-weight:700}
+.card ul{margin:14px 0 0;padding-left:20px}
+.card li{margin:4px 0}
+.h-rows{display:grid;gap:12px;margin-top:4px}
+.h-row{display:grid;grid-template-columns:7.5em minmax(0,1fr) 6.5em;align-items:center;gap:12px}
+.h-bar{height:22px;border-radius:11px;background:var(--line);overflow:hidden}
+.h-bar span{display:block;height:100%;border-radius:11px}
+.h-row b{font-variant-numeric:tabular-nums;text-align:right}
+.scale{display:grid;grid-template-columns:7.5em minmax(0,1fr) 6.5em;gap:12px;color:var(--soft);font-size:14px}
+.ticks{display:flex;justify-content:space-between}
+.clear{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 28px;margin:0;padding:0;list-style:none}
+.clear li{padding-left:18px;border-left:4px solid var(--acc)}
+.clear b{display:block}
+.note{color:var(--soft);font-size:14px;margin-top:18px}
+code{font-size:14px;overflow-wrap:anywhere;background:var(--chip);padding:1px 6px;border-radius:6px}
+.files{display:grid;gap:10px;margin:0;padding:0;list-style:none}
+.alt{border-top:1px solid var(--line)}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="band">
+ <div class="wrap">
+  <h1>Figure concepts</h1>
+  <p>Three original figure designs for the brick sandbox, modelled in Blender at real brick scale: 8&nbsp;mm studs, 9.6&nbsp;mm bricks. Each one stands on studs and grips 3.2&nbsp;mm bars. The jointed figure is my pick.</p>
+  <div class="stage">
+   <canvas id="view" aria-label="3D view of the three figures on a baseplate"></canvas>
+   <div id="load">Loading models…</div>
+  </div>
+  <div class="picks" role="group" aria-label="Zoom to a figure">
+   <button id="pick-all" data-k="all" aria-pressed="true">All three</button>
+   <button id="pick-a" data-k="a" aria-pressed="false">A · Jointed</button>
+   <button id="pick-b" data-k="b" aria-pressed="false">B · Chunky</button>
+   <button id="pick-c" data-k="c" aria-pressed="false">C · Slim</button>
+   <span class="hint">Drag to turn · scroll or pinch to zoom</span>
+  </div>
+ </div>
+</header>
+
+<section class="band">
+ <div class="wrap">
+  <h2>How tall they stand</h2>
+  <div class="h-rows" id="heights"></div>
+  <div class="scale" aria-hidden="true"><span></span><div class="ticks"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span></div><span>bricks</span></div>
+ </div>
+</section>
+
+<section class="band alt">
+ <div class="wrap">
+  <div class="cards" id="cards"></div>
+ </div>
+</section>
+
+<section class="band alt">
+ <div class="wrap">
+  <h2>What keeps them clear of the classic minifigure</h2>
+  <ul class="clear">
+   <li><b>Rounded-square heads</b>No cylinder head and no stud on top. Hair and hats clip on.</li>
+   <li><b>Visible ball joints</b>Neck, waist, shoulders, elbows, wrists, hips, knees and ankles all bend.</li>
+   <li><b>Two-piece V torso</b>Shoulders wider than the waist, with a separate pelvis below it.</li>
+   <li><b>Closed fists</b>Each fist has a grip socket and a wrapped thumb instead of an open C-shaped hand.</li>
+   <li><b>Separate feet</b>Each foot sits on its own stud through a recess in its sole.</li>
+   <li><b>Varied skin tones</b>No single default colour.</li>
+  </ul>
+  <p class="note">General information, not legal advice. Have an IP lawyer review the final design before release.</p>
+ </div>
+</section>
+
+<section class="band alt">
+ <div class="wrap">
+  <h2>Files in the repo</h2>
+  <ul class="files">
+   <li><code>art/figures/figures.blend</code> Open in Blender. Each part's origin is on its joint, so select a part and rotate it to pose.</li>
+   <li><code>art/figures/export/*.glb</code> One file per figure plus the lineup scene, in millimetres, Y up.</li>
+   <li><code>art/figures/build_figures.py</code> Rebuilds everything: <code>blender -b -P art/figures/build_figures.py</code></li>
+  </ul>
+ </div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const figs = [
+ {k:'a', name:'A · Jointed', pick:true, color:'#23a99c', h:49.6, pos:[-48,0,4],
+  blurb:'A posable figure with a ball joint at every bend. It can sit, kneel, climb, point and hold tools.',
+  facts:[['Height','5.2 bricks (49.6 mm)'],['Stands on','2 studs, one per foot'],['Joints','13'],['Hands','Closed fist with bar socket']],
+  pros:['Poses for almost any scene','Clearly its own design at a glance','Same skeleton suits a slimmer or bulkier variant later']},
+ {k:'b', name:'B · Chunky', color:'#ff7a3d', h:41.6, pos:[-16,0,0],
+  blurb:'A short, round, toy-like figure with a big readable face and a one-piece body.',
+  facts:[['Height','4.3 bricks (41.6 mm)'],['Stands on','2×2 studs'],['Joints','3 (neck, shoulders)'],['Hands','Round mitten with bar socket']],
+  pros:['Easiest to read on screen and to animate','Fits small builds and vehicles','Limited poses: no legs, elbows or knees']},
+ {k:'c', name:'C · Slim', color:'#d94a5a', h:56.3, pos:[16,0,4],
+  blurb:'A taller figure with more realistic proportions and the same joints as A.',
+  facts:[['Height','5.9 bricks (56.3 mm)'],['Stands on','2 studs, one per foot'],['Joints','13'],['Hands','Closed fist with bar socket']],
+  pros:['Suits story and adventure games','Needs 6-brick doorways and roomier seats','Small head leaves less room for faces']}
+];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+document.getElementById('heights').innerHTML = figs.map(f =>
+ `<div class="h-row"><span>${esc(f.name)}</span><div class="h-bar"><span style="width:${(f.h/57.6*100).toFixed(1)}%;background:${f.color}"></span></div><b>${(f.h/9.6).toFixed(1)} bricks</b></div>`).join('');
+
+document.getElementById('cards').innerHTML = figs.map(f =>
+ `<article class="card"><h3>${esc(f.name)}${f.pick ? '<span class="tag">My pick</span>' : ''}</h3><p>${esc(f.blurb)}</p>
+  <dl>${f.facts.map(([a,b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
+  <ul>${f.pros.map(p => `<li>${esc(p)}</li>`).join('')}</ul></article>`).join('');
+
+const canvas = document.getElementById('view');
+const load = document.getElementById('load');
+if (!window.THREE || !THREE.GLTFLoader || !THREE.OrbitControls) {
+ load.textContent = 'The 3D viewer could not load. The cards below still describe each figure.';
+} else {
+ const renderer = new THREE.WebGLRenderer({canvas, antialias:true, alpha:true});
+ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+ renderer.outputEncoding = THREE.sRGBEncoding;
+ renderer.toneMapping = THREE.ACESFilmicToneMapping;
+ renderer.toneMappingExposure = 1.05;
+ renderer.shadowMap.enabled = true;
+ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+ const scene = new THREE.Scene();
+ const camera = new THREE.PerspectiveCamera(32, 1, 2, 3000);
+ scene.add(new THREE.HemisphereLight(0xeef3ff, 0x4a5a48, 0.85));
+ const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+ sun.position.set(90, 160, 120);
+ sun.castShadow = true;
+ sun.shadow.mapSize.set(2048, 2048);
+ Object.assign(sun.shadow.camera, {left:-110, right:110, top:80, bottom:-80, near:10, far:500});
+ sun.shadow.bias = -0.0005;
+ scene.add(sun);
+
+ const controls = new THREE.OrbitControls(camera, canvas);
+ controls.enableDamping = true;
+ controls.minDistance = 40;
+ controls.maxDistance = 600;
+ controls.maxPolarAngle = Math.PI * 0.49;
+
+ const views = {
+  all: {t:[12,20,0], p:[78,78,178]},
+  ...Object.fromEntries(figs.map(f => [f.k, {t:[f.pos[0], f.h*0.5, f.pos[2]], p:[f.pos[0]+38, f.h*0.75+18, f.pos[2]+92]}]))
+ };
+ const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+ let tween = null;
+ const go = (k, instant) => {
+  const v = views[k];
+  const to = {t:new THREE.Vector3(...v.t), p:new THREE.Vector3(...v.p)};
+  if (instant || still) { controls.target.copy(to.t); camera.position.copy(to.p); tween = null; return; }
+  tween = {from:{t:controls.target.clone(), p:camera.position.clone()}, to, start:performance.now()};
+ };
+ go('all', true);
+
+ for (const b of document.querySelectorAll('.picks button')) {
+  b.addEventListener('click', () => {
+   for (const o of document.querySelectorAll('.picks button')) o.setAttribute('aria-pressed', o === b);
+   go(b.dataset.k);
+  });
+ }
+
+ const fit = () => {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.fov = w < 560 ? 44 : 32;
+  camera.updateProjectionMatrix();
+ };
+ const ro = new ResizeObserver(fit);
+ ro.observe(canvas);
+ fit();
+
+ new THREE.GLTFLoader().load('lineup.json', gltf => {
+  gltf.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  scene.add(gltf.scene);
+  load.remove();
+ }, e => {
+  const kb = Math.round(e.loaded / 1024);
+  load.textContent = e.total ? `Loading models… ${Math.round(e.loaded / e.total * 100)}%` : `Loading models… ${kb} KB`;
+ }, () => { load.textContent = 'The models could not load. The cards below still describe each figure.'; });
+
+ const ease = x => 1 - (1 - x) ** 3;
+ const loop = now => {
+  if (tween) {
+   const k = Math.min((now - tween.start) / 700, 1), e = ease(k);
+   controls.target.lerpVectors(tween.from.t, tween.to.t, e);
+   camera.position.lerpVectors(tween.from.p, tween.to.p, e);
+   if (k === 1) tween = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+ };
+ requestAnimationFrame(loop);
+}
+}
+</script>
+</body>
+</html>
