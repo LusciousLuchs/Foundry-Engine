@@ -123,3 +123,6 @@ if(FOUNDRY_BUILD_TESTS)
     add_test(NAME raymath_diff COMMAND raymath_diff)
   endif()
 endif()
+
+# Games built on the engine
+add_subdirectory(games/pacific)

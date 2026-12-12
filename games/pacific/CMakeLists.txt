@@ -1,0 +1,20 @@
+# Pacific carrier flight sim: pure C++ simulation (builds natively, unit-tested) + Foundry front end (Windows).
+add_library(pacific_sim STATIC sim/AircraftData.cpp sim/Aircraft.cpp sim/World.cpp sim/AI.cpp sim/Mission.cpp)
+target_include_directories(pacific_sim PUBLIC sim)
+target_compile_features(pacific_sim PUBLIC cxx_std_20)
+if(NOT MSVC)
+  target_compile_options(pacific_sim PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+endif()
+
+if(FOUNDRY_BUILD_TESTS)
+  add_executable(pacific_tests tests/sim_tests.cpp)
+  target_link_libraries(pacific_tests PRIVATE pacific_sim)
+  add_test(NAME pacific_tests COMMAND pacific_tests)
+endif()
+
+if(WIN32 AND TARGET foundry_compat)
+  add_executable(pacific game/main.cpp game/Models.cpp game/Render.cpp game/Hud.cpp)
+  target_include_directories(pacific PRIVATE game)
+  target_link_libraries(pacific PRIVATE pacific_sim foundry_compat)
+  target_link_options(pacific PRIVATE -mwindows)
+endif()

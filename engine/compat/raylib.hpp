@@ -398,6 +398,7 @@ RenderStats GetRenderStats();
 void SetSunLight(Vector3 direction, Color color, float intensity);
 void SetAmbientLight(Color sky, Color ground);
 void SetShadowBounds(Vector3 center, float radius);   // sun shadow map covers this sphere
+void SetFog(Color color, float density);               // exponential distance fog on lit draws (density per world unit; 0 = off)
 void EnableShadows(bool enabled);
 bool AddPointLight(Vector3 position, float range, Color color, float intensity);   // per frame
 

@@ -123,6 +123,7 @@ public:
     // ---- lighting for the built-in lit shader ----
     void setSun(float dx, float dy, float dz, float r, float g, float b, float intensity);
     void setAmbient(const float sky[3], const float ground[3]);
+    void setFog(float r, float g, float b, float density) { lights_.fog[0] = r; lights_.fog[1] = g; lights_.fog[2] = b; lights_.fog[3] = density; }
     bool addPointLight(float x, float y, float z, float range, float r, float g, float b, float intensity);
     void setShadows(bool enabled, float cx, float cy, float cz, float radius) {
         shadowOn_ = enabled; shadowC_[0] = cx; shadowC_[1] = cy; shadowC_[2] = cz; shadowR_ = radius;
@@ -234,6 +235,7 @@ private:
     struct LightsUBO {
         float sunDir[4], sunColor[4], ambSky[4], ambGround[4], counts[4];
         float shadowVP[16], shadowParams[4];
+        float fog[4];
         float pts[kMaxPointLights][8];
     } lights_{};
     int nPoint_ = 0;

@@ -913,6 +913,7 @@ void SetAmbientLight(Color sky, Color gnd) {
     float s[3] = {lin(sky.r), lin(sky.g), lin(sky.b)}, g[3] = {lin(gnd.r), lin(gnd.g), lin(gnd.b)};
     S().rend.setAmbient(s, g);
 }
+void SetFog(Color c, float density) { S().rend.setFog(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, density); }
 void SetShadowBounds(Vector3 c, float r) { S().rend.setShadows(S().rend.shadowsEnabled(), c.x, c.y, c.z, r); }
 void EnableShadows(bool on) { S().rend.setShadowsEnabled(on); }
 bool AddPointLight(Vector3 p, float range, Color c, float k) {

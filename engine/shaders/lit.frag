@@ -14,6 +14,7 @@ layout(set = 0, binding = 0) uniform Lights {
     vec4 counts;       // x: point light count
     mat4 shadowVP;     // GL-convention light view-projection
     vec4 shadowParams; // x: enabled, y: 1/resolution, z: world size of one texel
+    vec4 fog;          // rgb: sRGB fog colour, w: density per metre (0 = off)
     PointLight pts[8];
 } L;
 layout(set = 0, binding = 1) uniform sampler2DShadow shadowMap;
@@ -64,5 +65,10 @@ void main() {
         float att = w * w / (dist * dist + 1.0);
         col += shade(albedo, n, v, d / max(dist, 1e-4), L.pts[i].colorIntensity.rgb * L.pts[i].colorIntensity.w * att);
     }
-    outColor = vec4(pow(aces(col), vec3(1.0 / 2.2)), vColor.a * tex.a);
+    vec3 outRgb = pow(aces(col), vec3(1.0 / 2.2));
+    if (L.fog.w > 0.0) {   // exponential distance fog, blended in display space so it matches a sky drawn in the fog colour
+        float f = 1.0 - exp(-length(pc.camPos.xyz - vWorld) * L.fog.w);
+        outRgb = mix(outRgb, L.fog.rgb, clamp(f, 0.0, 1.0));
+    }
+    outColor = vec4(outRgb, vColor.a * tex.a);
 }
