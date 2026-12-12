@@ -27,6 +27,11 @@ godot --path project --rendering-driver vulkan
 godot --path project --rendering-driver d3d12
 ```
 
+Under **Wine/Proton** the extension switches the default to Vulkan before the renderer starts (it checks
+ntdll for `wine_get_version`). VKD3D's translation of Godot's D3D12 path is the less reliable one under Proton,
+and Godot does not fall back once a D3D12 device has been created. A `--rendering-driver` argument on the
+command line always wins.
+
 Godot 4 has **no Direct3D 11 backend**. On hardware without Vulkan or D3D12, the closest fallback is Godot's
 OpenGL 3 "Compatibility" renderer (`--rendering-method gl_compatibility`). The game does not depend on any
 Forward+-only feature, but it is tuned for Forward+.
@@ -51,6 +56,7 @@ godot/
   tools/fd_dump.cpp         writes blender/specs.json (geometry straight from the simulation's airframe data)
   tests/sim_tests.cpp       native tests of the flight and damage model, deck ops, AI and missions
   project/                  the Godot project (no scripts)
+  packaging/                Windows release: build_windows.sh, installer.nsi (NSIS), PLAYING.txt, icon
   thirdparty/godot-cpp      git submodule
 ```
 
@@ -87,6 +93,29 @@ The script names every moving part and every part that can be shot away. The gam
 `Prop`, `PropDisc`, `AileronL/R`, `ElevatorL/R`, `Rudder`, `FlapIn/OutL/R`, `DiveBrakeIn/OutL/R`, `GearL/R`, `Hook`,
 `Store`, `WingInL/R`, `WingOutL/R`, `FuselageAft`, `StabL/R`, `Fin`, and on ships `Wire0..n`, `Barrier` and the IJN
 `LightRed`/`LightGreen` lamps. Hinged parts rotate about their local X axis.
+
+## Release: Windows only, and Linux through Proton
+
+Only a Windows build is shipped. Linux and Steam Deck players run it through Proton (see
+`packaging/PLAYING.txt`, which is installed with the game). To build the release on Linux:
+
+```
+GODOT=/path/to/Godot_v4.8-stable_linux.x86_64 packaging/build_windows.sh
+```
+
+You need mingw-w64 (posix threads), NSIS 3 (`makensis`) and the Godot 4.8 Windows export templates. The script
+builds the release DLL, exports `project/export_presets.cfg` ("Windows Desktop", with the pck embedded in the exe)
+and writes:
+
+- `dist/FlightDeck-<version>-Setup.exe`: a 64-bit NSIS installer. It installs to Program Files, adds Start menu
+  and optional desktop shortcuts, and registers an uninstaller. Use `/S` for a silent install.
+- `dist/FlightDeck-<version>-win64.zip`: the same files as a portable zip.
+
+The version comes from `config/version` in `project.godot`. The icon is rendered from the Corsair model by
+`packaging/make_icon.py` (see the comment at the top of that file).
+
+These were tested under GE-Proton 10 with software Vulkan (lavapipe) on Xvfb: the silent install and uninstall,
+the installed exe, and the portable exe, each flying the deck launch and combat sortie missions.
 
 ## Running
 

@@ -1,0 +1,37 @@
+FLIGHT DECK - WW2 Pacific carrier flight sim
+============================================
+
+Fly the Vought F4U-1D Corsair and Douglas SBD-5 Dauntless off USS Coral Strait, or the Mitsubishi A6M5 Zero and
+Nakajima B5N2 Kate off IJN Amagumo. Take off, fly the mission, and get back aboard.
+
+Start FlightDeck.exe. Pick an aircraft (Left/Right) and a mission (Up/Down), then press Enter to fly, or A to
+watch the autopilot fly it. F9 shows the controls in flight.
+
+ESSENTIAL CONTROLS
+  W/S A/D or arrows   stick            Q/E      rudder          Shift/Ctrl  throttle (1-9, 0 = 10-100 %)
+  G gear   F/V flaps down/up   H hook   B brakes   Z dive brakes (SBD)   Enter drop bomb/torpedo
+  Space / left mouse  guns     T autopilot on/off   M mouse stick   Tab damage panel   P pause   Esc menu
+  F1 cockpit  F2 chase  F3 orbit  F4 padlock  F5 LSO platform  F6 fly-by  F7 other aircraft (N next)
+  A gamepad also works: left stick flies, right stick X is rudder, RT fires, LT brakes.
+
+LANDING ABOARD
+  Gear, flaps and hook down. Fly a flat approach at the approach speed (Corsair 87 kt, Dauntless 75 kt,
+  Zero 68 kt, Kate 63 kt). On the US carrier, follow the LSO's paddles (top right) and chop the throttle on
+  the CUT. On the Japanese carrier, keep the red deck lamp level with the green one (red above green: you are
+  low) and chop the throttle over the stern yourself.
+
+GRAPHICS
+  The game uses Direct3D 12 on Windows. To use Vulkan instead, add this to the shortcut's target:
+      --rendering-driver vulkan
+  On a very old GPU without either, try:  --rendering-method gl_compatibility
+
+LINUX / STEAM DECK (PROTON)
+  The Windows build runs under Proton. Either:
+    - unzip the portable build anywhere, then in Steam: Games > Add a Non-Steam Game > FlightDeck.exe, open its
+      Properties > Compatibility, tick "Force the use of a specific Steam Play compatibility tool" and pick
+      Proton (Proton 9 or newer, or GE-Proton); or
+    - add the installer (FlightDeck-Setup.exe) to Steam the same way, run it once to install into the Proton
+      prefix, then point the shortcut's target at the installed FlightDeck.exe.
+  Under Proton/Wine the game detects Wine and renders with Vulkan directly (D3D12 would only be translated to
+  Vulkan anyway). To force D3D12 through vkd3d-proton, add the launch option  --rendering-driver d3d12
+  Saves and settings live in the Proton prefix under AppData\Roaming\Godot\app_userdata\Flight Deck.

@@ -246,7 +246,7 @@ void setupMission(World& w, Mission& m, MissionType t, Type playerType, uint64_t
                 m.raid.push_back(spawnCap(w, enemy, nm, foe.pos + V3{std::cos(ang) * 4000, 0, std::sin(ang) * 4000}, ang + kPi / 2, torp ? 2000.0f + 500 * float(i) : 3200.0f + 300 * float(i), 0.6f));
             }
             m.objectiveText = torp ? "Torpedo the American carrier, then land aboard Amagumo" : "Hit the Japanese carrier, then land aboard Coral Strait";
-            w.say(torp ? "Amagumo strike leader: enemy carrier ahead, 12 miles. Attack in sequence. Let down now." : "Strike leader: the Jap carrier is 10 miles ahead. Bombers, stand by to push over.", Msg::Radio);
+            w.say(torp ? "Amagumo strike leader: enemy carrier ahead, 12 miles. Attack in sequence. Let down now." : "Strike leader: enemy carrier 10 miles ahead. Bombers, stand by to push over.", Msg::Radio);
         }
         break;
     }

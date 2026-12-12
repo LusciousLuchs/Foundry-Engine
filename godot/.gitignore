@@ -3,3 +3,6 @@ project/.godot/
 project/bin/
 project/assets/models/*.import
 *.blend1
+dist/
+project/*.import
+packaging/icon_render.png
