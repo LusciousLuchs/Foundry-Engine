@@ -51,3 +51,8 @@ available in CI (Wine + Mesa llvmpipe for both; 1440x900), identical means every
 Remaining differences are antialiasing (Foundry has 4x MSAA; the OpenGL capture under Wine/llvmpipe was not multisampled)
 and small rasterisation-rule differences. Bugs this comparison found and fixed: the first-person camera started pitched
 because a stale pointer jump was read as a mouse delta when the cursor was captured.
+
+## Testing under Wine on a machine with a huge environment
+If `wine64` or `wineserver` dies at startup with `free(): invalid pointer` (seen in CI containers that export ~190 variables),
+run it with a minimal environment: `env -i PATH=/usr/bin:/bin HOME=$HOME WINEPREFIX=... DISPLAY=$DISPLAY wine64 prog.exe`.
+For headless Vulkan on Linux add `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json` (software rasteriser) and run under `xvfb-run`.

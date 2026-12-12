@@ -1,29 +1,29 @@
 # Architecture
 
-## Platform policy
-Windows x64 only, cross-compiled with llvm-mingw (`cmake/mingw-toolchain.cmake`).
-Linux users run the .exe under Wine-GE/Proton-GE: Wine forwards Vulkan (winevulkan)
-and OpenGL to the native driver, so both RHI backends work there. No native Linux
-code paths. Rule: no APIs that Wine lacks (stick to Vulkan 1.3 core, plain Win32).
-Consequence: OpenGL stays as a fallback backend, not a Linux requirement.
+## Platform and graphics policy
+Windows x64 only, cross-compiled with MinGW (`cmake/mingw-toolchain.cmake`, `cmake/mingw-gcc-toolchain.cmake`). Linux users run
+the .exe under Wine/Proton, which forwards Vulkan to the native driver. **Vulkan 1.3 is the only graphics API**: there is no
+OpenGL backend and no abstraction layer over graphics APIs. A machine without a Vulkan 1.3 driver gets a clear error at
+`InitWindow` (the renderer loads `vulkan-1.dll` at runtime). Requirements: dynamic rendering and synchronization2 (core in 1.3).
 
 ## Goals
-Lightweight, fast, good lighting, reasonable physics, Vulkan primary, OpenGL supported.
+Lightweight, fast, good lighting, Vulkan only.
 
-## Layers
-    core/      math, memory arenas, job system, logging
-    platform/  window, input (Win32 or SDL3/GLFW; Windows is the only supported target)
-    rhi/       abstract Device/CommandList; vulkan/ and opengl/ backends
-    render/    render graph, PBR materials, clustered forward+ lights, shadows
-    physics/   interface + Jolt backend (own solver optional later)
-    scene/     ECS, transforms, glTF loading
-    compat/    raylib-style API (InitWindow, BeginDrawing, DrawModel, ...)
+## Layers (as built)
+    platform/   Win32 window, input, monitors, clipboard
+    rhi/vulkan/ Vulkan 1.3 context: instance, device, swapchain, MSAA, frame sync, buffers/images
+    render/     Renderer: ordered command list, pipeline cache, shaders, textures, render targets, GPU meshes,
+                sun shadow map, lights
+    compat/     raylib-compatible API (math, window, input, 3D/2D drawing, shaders, textures, fonts, audio)
+    ui/         Dear ImGui backend (rlImGui-compatible entry points)
+    scene/      text scene format, command interpreter, OBJ import, scene renderer
+    editor/     live scene editor; tools/fscene.cpp is its command-line twin
 
 ## Rendering
-- RHI modeled on Vulkan; Vulkan 1.3 (dynamic rendering, sync2), VMA.
-- GLSL/Slang -> SPIR-V; spirv-cross for the OpenGL backend.
-- Clustered forward+, PBR metallic/roughness, IBL, CSM + atlas shadows,
-  GTAO, HDR tonemap, bloom. Render graph handles barriers and pass order.
+- Vulkan 1.3: dynamic rendering, synchronization2, push constants, dynamic uniform buffers; no render passes or framebuffers.
+- GLSL -> SPIR-V at build time (`tools/compile_shaders.sh`, `tools/shaders.py`).
+- Forward lighting: sun + hemisphere ambient + 8 point lights, Blinn-Phong, ACES tone mapping, sRGB output, sun shadow map with PCF.
+- 4x MSAA on the window pass; render targets are single-sampled.
 
 ## Physics
 Rigid bodies, sphere/box/capsule/convex/mesh colliders, fixed timestep, sleeping.
@@ -39,36 +39,8 @@ GPU-driven indirect draws, frame arenas, bindless textures. Profile with Tracy.
 3. Replace compat calls with native ECS/renderer APIs where it pays off (lighting, physics).
 
 ## Roadmap
-1. Window + CMake + core        <- scaffold (this commit)
-2. Vulkan backend: triangle, then lit glTF model
-3. Render graph, PBR, clustered lights, shadows
-4. Physics integration
-5. OpenGL backend
-6. raylib compat layer + port the game
-7. Profiling and tuning
-
-## Porting status (Gunsmith3D)
-- [x] `compat/raymath.hpp`: every raymath function Gunsmith3D uses (Vector2/3, Matrix, QuaternionTransform, Unproject), verified against the game's bundled raymath.h (`-DFOUNDRY_RAYLIB_DIR=<third_party/raylib/src>`, test `raymath_diff`).
-- [x] Win32 window + input with raylib key codes (`platform/Window`). Still to do: the `IsKeyDown`/`GetMousePosition`/... free functions on top of it.
-- [x] Draw calls: BeginMode3D/EndMode3D, DrawCube/Sphere/Plane/Grid/Line3D/Triangle3D, DrawMesh + Mesh/Material + GenMesh*, 2D rect/rounded rect/line/circle/triangle, input and timing (`compat/raylib.hpp`; demo: `examples/raylib_demo.cpp`)
-- [x] Text (built-in bitmap font), textures, shaders. - [ ] fonts from files, DrawModel, camera helpers (UpdateCamera)
-- [x] Shaders (LoadShaderFromMemory/SetShaderValue) and rlgl state; matrix-stack calls still missing
-- [ ] Dear ImGui backend for the RHI
-
-## Vulkan status
-- [x] `rhi/vulkan/VkContext`: Vulkan 1.3 instance/device/swapchain, dynamic rendering + sync2, frame sync, resize, screenshot readback. vulkan-1.dll is loaded at runtime.
-- [x] `examples/triangle`: runs under Wine with a software Vulkan driver; pixel colours verified.
-- [ ] Map `VkContext` onto the abstract `rhi::Device` (buffers, textures, pipelines, VMA)
-- [x] `render/Renderer`: batched forward renderer (depth buffer, sun + hemisphere ambient + 8 point lights, Blinn-Phong, ACES tone mapping, sRGB output, unlit lines, 2D overlay)
-- [x] Sun shadow map (2048², orthographic fit via `SetShadowBounds`, 3x3 hardware PCF, normal-offset bias)
-- [ ] Cascaded shadows, point-light shadows, PBR materials, SSAO, clustered lights beyond 8
-- [x] GPU-resident meshes for custom-shader draws (`UploadMesh`/`UnloadMesh`/`UpdateMeshBuffer`; static = device-local, dynamic = per-frame-slot copies). The built-in lit path (editor, demos) still transforms vertices on the CPU.
-- [ ] Render graph
-
-### Running the triangle headless (Linux dev box)
-    cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-gcc-toolchain.cmake && cmake --build build-win
-    VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a wine64 build-win/triangle.exe --frames 8 --screenshot out.ppm
-Shaders: edit `engine/shaders/*`, then `tools/compile_shaders.sh` (needs glslang-tools).
+Next: real-GPU testing and profiling; cascaded and point-light shadows; PBR materials; the remaining raylib gaps listed below
+(mostly window niceties); physics (Gunsmith3D has its own simulation, so the engine only needs collision queries).
 
 ## Gunsmith3D coverage (measured)
 Compile probe against the game's own sources (`-fsyntax-only`, raylib replaced by the compat layer through shim headers): the

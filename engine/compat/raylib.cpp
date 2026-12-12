@@ -111,7 +111,7 @@ void InitWindow(int w, int h, const char* title) {
     State& s = S();
     if (s.ready) return;
     if (!s.win.create(title, w, h)) { std::fprintf(stderr, "InitWindow: window creation failed\n"); std::exit(1); }
-    if (!s.rend.init(s.win)) { std::fprintf(stderr, "InitWindow: Vulkan 1.3 not available\n"); std::exit(1); }
+    if (!s.rend.init(s.win)) { std::fprintf(stderr, "InitWindow: this program needs a Vulkan 1.3 capable graphics driver (dynamic rendering + synchronization2). Install or update your GPU driver.\n"); std::exit(1); }
     s.ready = true;
     s.rend.setImageWriter(writeScreenshot);
     s.rend.setMsaa((s.configFlags & FLAG_MSAA_4X_HINT) != 0);

@@ -1,6 +1,6 @@
 # Foundry Engine
 
-A lightweight C++20 3D game engine: Vulkan first, OpenGL-ready, with good
+A lightweight C++20 3D game engine: Vulkan-only, with good
 lighting and solid-enough physics. Built so raylib games can be ported over
 incrementally.
 
