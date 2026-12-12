@@ -1,0 +1,48 @@
+# A small courtyard-and-hall level, built only from editor commands (fscene scenes/arena.fscene --script scenes/arena.script)
+sun dir=-0.5,-0.8,-0.35 intensity=2.4
+ambient sky=70,90,130 ground=30,26,22
+background color=120,170,220
+shadow on=1 center=0,0,0 radius=26
+camera pos=-17,12,20 target=0,1,0 fov=50
+
+# ground and boundary walls
+plane ground scale=60 texture=../assets/textures/grass.png tile=4
+cube wallN pos=0,1.5,-14 scale=30,3,0.6 texture=../assets/textures/brick.png tile=2
+cube wallS pos=0,1.5,14 scale=30,3,0.6 texture=../assets/textures/brick.png tile=2
+cube wallW pos=-15,1.5,0 scale=0.6,3,28 texture=../assets/textures/brick.png tile=2
+cube wallE pos=15,1.5,0 scale=0.6,3,28 texture=../assets/textures/brick.png tile=2
+
+# the hall: concrete slab, brick walls with a doorway, metal roof beam
+cube hallFloor pos=6,0.1,-6 scale=12,0.2,10 texture=../assets/textures/concrete.png tile=3
+cube hallBack pos=6,1.7,-11 scale=12,3.2,0.5 texture=../assets/textures/brick.png tile=2
+cube hallLeft pos=0.25,1.7,-6 scale=0.5,3.2,10 texture=../assets/textures/brick.png tile=2
+cube hallRight pos=11.75,1.7,-6 scale=0.5,3.2,10 texture=../assets/textures/brick.png tile=2
+cube hallFrontA pos=2.2,1.7,-1 scale=3.9,3.2,0.5 texture=../assets/textures/brick.png tile=2
+cube hallFrontB pos=9.8,1.7,-1 scale=3.9,3.2,0.5 texture=../assets/textures/brick.png tile=2
+cube lintel pos=6,3.05,-1 scale=3.8,0.5,0.5 texture=../assets/textures/metal.png tile=1
+cube roofBeam pos=6,3.6,-6 scale=12.4,0.3,0.5 texture=../assets/textures/metal.png tile=1
+
+# steps up to a wooden platform inside
+cube step1 pos=9,0.3,-3.5 scale=2,0.2,1 texture=../assets/textures/wood.png tile=1
+cube step2 pos=9,0.5,-4.5 scale=2,0.4,1 texture=../assets/textures/wood.png tile=1
+cube step3 pos=9,0.8,-5.5 scale=2,0.6,1 texture=../assets/textures/wood.png tile=1
+cube platform pos=9,0.95,-8.5 scale=2.4,0.9,4 texture=../assets/textures/wood.png tile=1
+
+# crates and pillars in the courtyard
+cube crate1 pos=-6,0.5,4 scale=1.6,1,1.6 rot=0,25,0 texture=../assets/textures/metal.png tile=1
+cube crate2 pos=-4.2,0.5,5.2 scale=1,1,1 rot=0,-10,0 texture=../assets/textures/metal.png tile=1
+cube crate3 pos=-5.4,1.4,4.4 scale=1,0.8,1 rot=0,40,0 texture=../assets/textures/metal.png tile=1
+cylinder pillar1 pos=-9,1.5,-4 scale=1,3,1 texture=../assets/textures/concrete.png tile=2
+cylinder pillar2 pos=-9,1.5,-9 scale=1,3,1 texture=../assets/textures/concrete.png tile=2
+sphere boulder pos=-2,0.8,-8 scale=1.6 color=150,140,130
+mesh ring file=../models/torus.obj pos=2.5,1.6,6 rot=90,0,0 scale=1.2 texture=../assets/textures/metal.png tile=1 solid=0
+
+# lighting
+light lampHall pos=6,2.8,-6 range=9 color=255,190,120 intensity=18
+light lampYard pos=-6,3.5,2 range=12 color=255,240,200 intensity=10
+
+# gameplay data: where the player starts, and volumes that tell the game something
+spawn start pos=-10,0,10 rot=0,40,0 prop.team=blue
+trigger doorway pos=6,1.3,-1 scale=3.6,2.6,1.6 prop.event=enter_hall
+trigger platformTop pos=9,2.2,-8.5 scale=2,1.4,3.4 prop.event=reach_platform prop.reward=50
+marker crateNote pos=-5,2.4,4.6 prop.text=ammo_cache

@@ -11,10 +11,11 @@
 namespace foundry::scene {
 using namespace foundry::compat;
 
-static const char* kKinds[] = {"cube", "sphere", "cylinder", "cone", "plane", "light", "mesh"};
+static const char* kKinds[] = {"cube", "sphere", "cylinder", "cone", "plane", "light", "mesh", "spawn", "trigger", "marker"};
+bool isBrush(Kind k) { return k == Kind::Cube || k == Kind::Sphere || k == Kind::Cylinder || k == Kind::Cone || k == Kind::Plane || k == Kind::Mesh; }
 const char* kindName(Kind k) { return kKinds[int(k)]; }
 bool parseKind(const std::string& s, Kind& out) {
-    for (int i = 0; i < 7; ++i) if (s == kKinds[i]) { out = Kind(i); return true; }
+    for (int i = 0; i < 10; ++i) if (s == kKinds[i]) { out = Kind(i); return true; }
     return false;
 }
 
@@ -114,8 +115,23 @@ static bool applyEntityKV(Entity& e, const std::string& key, const std::string& 
         if (val.empty()) return bad("path to an .obj file");
         e.file = val;
     }
+    else if (key == "texture") {
+        if (!isBrush(e.kind)) { error = "'texture' only applies to cube, sphere, cylinder, cone, plane and mesh"; return false; }
+        e.texture = val;   // an empty value clears it
+    }
+    else if (key == "tile") {
+        float f[2];
+        if (!parseFloats(val, 2, f) || f[0] <= 0 || f[1] <= 0) return bad("world units per repeat: n or u,v (> 0)");
+        e.tileU = f[0]; e.tileV = f[1];
+    }
+    else if (key == "solid") { float f; if (!parseFloat(val, f)) return bad("0 or 1"); e.solid = f != 0; }
+    else if (key.rfind("prop.", 0) == 0) {
+        std::string name = key.substr(5);
+        if (name.empty()) return bad("prop.<name>=<value>");
+        if (val.empty()) e.props.erase(name); else e.props[name] = val;   // an empty value removes the property
+    }
     else if (key == "visible") { float f; if (!parseFloat(val, f)) return bad("0 or 1"); e.visible = f != 0; }
-    else { error = "unknown key '" + key + "' (valid: pos rot scale color visible" + std::string(e.kind == Kind::Light ? " range intensity" : "") + std::string(e.kind == Kind::Mesh ? " file" : "") + ")"; return false; }
+    else { error = "unknown key '" + key + "' (valid: pos rot scale color visible solid prop.<name>" + std::string(e.kind == Kind::Light ? " range intensity" : "") + std::string(e.kind == Kind::Mesh ? " file" : "") + std::string(isBrush(e.kind) ? " texture tile" : "") + ")"; return false; }
     return true;
 }
 
@@ -131,6 +147,10 @@ Result Scene::cmdAdd(Kind kind, const std::vector<std::string>& tk, size_t i) {
     Entity e; e.kind = kind;
     if (kind == Kind::Plane) e.scale = {10, 1, 10};
     if (kind == Kind::Light) e.color = {255, 255, 255, 255};
+    e.solid = isBrush(kind);
+    if (kind == Kind::Spawn) e.color = {90, 220, 120, 255};
+    if (kind == Kind::Trigger) { e.color = {255, 200, 60, 255}; e.scale = {2, 2, 2}; }
+    if (kind == Kind::Marker) e.color = {120, 180, 255, 255};
     std::string name;
     if (i < tk.size() && tk[i].find('=') == std::string::npos) name = tk[i++];
     if (name.empty()) name = uniqueName(kindName(kind));
@@ -309,9 +329,13 @@ std::string Scene::serialize() const {
     for (const Entity& e : entities) {
         s += std::string(kindName(e.kind)) + " " + e.name + " pos=" + v3(e.pos);
         if (e.kind == Kind::Mesh) s += " file=" + e.file;
-        if (e.kind != Kind::Light) s += " rot=" + v3(e.rot) + " scale=" + v3(e.scale);
+        if (e.kind != Kind::Light && e.kind != Kind::Marker) s += " rot=" + v3(e.rot) + " scale=" + v3(e.scale);
+        else if (e.kind == Kind::Marker) s += " rot=" + v3(e.rot);
         s += " color=" + col(e.color);
         if (e.kind == Kind::Light) s += " range=" + f2s(e.range) + " intensity=" + f2s(e.intensity);
+        if (!e.texture.empty()) s += " texture=" + e.texture + (e.tileU != 1 || e.tileV != 1 ? " tile=" + f2s(e.tileU) + "," + f2s(e.tileV) : "");
+        if (e.solid != isBrush(e.kind)) s += std::string(" solid=") + (e.solid ? "1" : "0");
+        for (const auto& kv : e.props) s += " prop." + kv.first + "=" + kv.second;
         if (!e.visible) s += " visible=0";
         s += "\n";
     }
@@ -355,6 +379,11 @@ bool Scene::load(const std::string& path, std::string& error) {
     return true;
 }
 
+std::string Scene::resolvePath(const std::string& file) const {
+    bool absolute = !file.empty() && (file[0] == '/' || file[0] == '\\' || (file.size() > 1 && file[1] == ':'));
+    return absolute ? file : baseDir_ + file;
+}
+
 const ObjMesh* Scene::model(const std::string& file, std::string* error) const {
     auto it = models_.find(file);
     if (it != models_.end()) return it->second.get();
@@ -375,7 +404,7 @@ Matrix Scene::modelMatrix(const Entity& e) {
 }
 
 bool Scene::raycast(const Entity& e, const Ray3& ray, float& tOut) const {
-    if (e.kind == Kind::Light) {   // pickable marker sphere
+    if (e.kind == Kind::Light || e.kind == Kind::Spawn || e.kind == Kind::Marker) {   // pickable marker sphere
         Vector3 oc = Vector3Subtract(ray.origin, e.pos);
         float r = 0.35f, b = Vector3DotProduct(oc, ray.dir), c = Vector3DotProduct(oc, oc) - r * r, d = b * b - c;
         if (d < 0) return false;
@@ -393,7 +422,7 @@ bool Scene::raycast(const Entity& e, const Ray3& ray, float& tOut) const {
         if (t < 0) return false;
         tOut = t; return true;
     }
-    float h = e.kind == Kind::Plane ? 0.01f : 0.5f;   // box slab test (cylinder/cone use their bounding box)
+    float h = e.kind == Kind::Plane ? 0.01f : 0.5f;   // box slab test (triggers are plain boxes) (cylinder/cone use their bounding box)
     float lo[3] = {-0.5f, -h, -0.5f}, hi[3] = {0.5f, h, 0.5f};
     const ObjMesh* mesh = nullptr;
     if (e.kind == Kind::Mesh && (mesh = model(e.file))) for (int i = 0; i < 3; ++i) { lo[i] = mesh->lo[i]; hi[i] = mesh->hi[i]; }
@@ -441,9 +470,10 @@ int Scene::pick(const Ray3& ray, float& best) const {
 const char* Scene::helpText() {
     return
 "Commands (one per line; the scene file is a list of these):\n"
-"  add <kind> [name] [key=val ...]   kinds: cube sphere cylinder cone plane light mesh (mesh needs file=model.obj)\n"
+"  add <kind> [name] [key=val ...]   kinds: cube sphere cylinder cone plane light mesh spawn trigger marker\n"
+"                                     (mesh needs file=model.obj; texture=img.png tile=2 on brushes; prop.<name>=<value> on anything)\n"
 "  <kind> [name] [key=val ...]       shorthand for add\n"
-"  set <name> key=val ...            keys: pos rot scale color visible name; lights: range intensity\n"
+"  set <name> key=val ...            keys: pos rot scale color visible solid name texture tile prop.<n>=<v>; lights: range intensity\n"
 "  move <name> x,y,z                 add to position\n"
 "  rotate <name> x,y,z               add degrees to rotation\n"
 "  scale <name> n | x,y,z            multiply scale\n"

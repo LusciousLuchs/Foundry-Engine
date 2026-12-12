@@ -1,3 +1,7 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOUSER
+#define NOGDI
+#define NOMINMAX
 // Windows-only checks that do not need a window or GPU (run under Wine in CI).
 #include "compat/raylib.hpp"
 #include "render/Renderer.hpp"

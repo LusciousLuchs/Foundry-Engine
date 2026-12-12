@@ -1,4 +1,5 @@
 #include "scene/Scene.hpp"
+#include "scene/Collision.hpp"
 #include <cmath>
 #include <cstdio>
 
@@ -103,6 +104,59 @@ int main() {
         Scene back; CHECK(back.load("models/_roundtrip_tmp.fscene", se) && back.entities.size() == 2 && back.entities[0].file == "torus.obj");
         CHECK(back.pick({{0.7f, 5, 0}, {0, -1, 0}}, t) == 0);   // meshes resolve relative to the scene file
         std::remove("models/_roundtrip_tmp.fscene");
+    }
+    {   // texture / tile / solid / props / new kinds: parsing, round trip, errors
+        Scene m;
+        CHECK(m.exec("cube wall pos=0,1,0 texture=brick.png tile=2,3 prop.hp=10 prop.team=red").ok);
+        const Entity* w = m.find("wall");
+        CHECK(w && w->texture == "brick.png" && w->tileU == 2 && w->tileV == 3 && w->solid && w->props.at("hp") == "10");
+        CHECK(m.exec("set wall prop.hp=").ok && !m.find("wall")->props.count("hp"));           // empty value removes a property
+        CHECK(!m.exec("light l1 texture=x.png").ok && !m.exec("set wall tile=0").ok && !m.exec("set wall prop.=1").ok);
+        CHECK(m.exec("spawn start pos=1,0,2 rot=0,90,0").ok && !m.find("start")->solid);
+        CHECK(m.exec("trigger door pos=0,1,5 scale=2,2,1 prop.event=open_door").ok && m.find("door")->scale.z == 1);
+        CHECK(m.exec("marker note pos=3,1,3 prop.text=hello").ok);
+        CHECK(m.exec("set door solid=1").ok);
+        std::string text = m.serialize();
+        CHECK(text.find("texture=brick.png tile=2,3") != std::string::npos && text.find("prop.event=open_door") != std::string::npos && text.find(" solid=1") != std::string::npos);
+        std::string se; CHECK(m.save("models/_props_tmp.fscene", se));
+        Scene back; CHECK(back.load("models/_props_tmp.fscene", se) && back.serialize() == text);
+        std::remove("models/_props_tmp.fscene");
+        float t;
+        int h = m.pick({{1, 1, 10}, {0, 0, -1}}, t);                     // the spawn marker is pickable
+        CHECK(h >= 0);
+    }
+    {   // collision + walker
+        Scene m;
+        m.exec("plane floor scale=40");                                  // surface at y = 0
+        m.exec("cube wall pos=0,1,5 scale=6,2,0.5");                     // a wall across z = 5
+        m.exec("cube step pos=-8,0.15,0 scale=2,0.3,2");                  // a 0.3 high ledge
+        m.exec("cube pillar pos=8,2,0 scale=1,4,1 solid=0");             // not solid: walk through
+        m.exec("trigger zone pos=-3,1,-3 scale=2,2,2 rot=0,45,0");
+        auto solids = solidBoxes(m);
+        CHECK(solids.size() == 3);                                       // floor, wall, step (pillar is not solid)
+        Walker w; w.pos = {0, 2.0f, 0};
+        for (int i = 0; i < 120; ++i) stepWalker(w, solids, {0, 0, 0}, false, 1.0f / 60);
+        CHECK(w.onGround && std::fabs(w.pos.y) < 0.02f);                 // fell onto the floor and rests there
+        for (int i = 0; i < 240; ++i) stepWalker(w, solids, {0, 0, 4}, false, 1.0f / 60);   // walks toward the wall for 4 s
+        CHECK(w.pos.z < 5 - 0.25f - 0.25f + 0.01f && w.pos.z > 4.0f);    // stopped at the wall (z = 4.75 - radius), did not pass through
+        Walker fast = w; fast.pos = {0, 0, 0};
+        for (int i = 0; i < 20; ++i) stepWalker(fast, solids, {0, 0, 80}, false, 1.0f / 30);   // absurdly fast: still cannot tunnel
+        CHECK(fast.pos.z < 5.0f);
+        Walker j; j.pos = {0, 0, 0}; j.onGround = true;
+        float peak = 0; stepWalker(j, solids, {0, 0, 0}, true, 1.0f / 60);
+        for (int i = 0; i < 90; ++i) { stepWalker(j, solids, {0, 0, 0}, false, 1.0f / 60); peak = std::max(peak, j.pos.y); }
+        CHECK(peak > 1.0f && peak < 1.5f && j.onGround);                 // v^2 / 2g = 1.28 m jump, lands again
+        Walker s; s.pos = {-8, 0, -3.5f}; s.onGround = true;             // steps up the 0.3 ledge
+        for (int i = 0; i < 100; ++i) stepWalker(s, solids, {0, 0, 2.5f}, false, 1.0f / 60);
+        CHECK(s.pos.z > 0.5f && std::fabs(s.pos.y - 0.3f) < 0.05f);
+        Walker p; p.pos = {8, 0, -3}; p.onGround = true;                  // walks straight through the non-solid pillar
+        for (int i = 0; i < 90; ++i) stepWalker(p, solids, {0, 0, 4}, false, 1.0f / 60);
+        CHECK(p.pos.z > 1.0f);
+        CHECK(triggersAt(m, {-3, 1, -3}).size() == 1);
+        CHECK(triggersAt(m, {-3 + 1.3f, 1, -3}).size() == 1 && triggersAt(m, {-3 + 1.5f, 1, -3}).empty());   // rotated 45 deg: the corner reaches sqrt(2) = 1.41 along a world axis
+        CHECK(triggersAt(m, {-3 + 0.9f, 1, -3 + 0.9f}).empty());                                              // ...but the same distance diagonally is outside the edge
+        m.exec("spawn start pos=2,0,3");
+        CHECK(findSpawn(m) && findSpawn(m)->name == "start");
     }
     std::printf(failures ? "%d failure(s)\n" : "scene tests passed\n", failures);
     return failures;

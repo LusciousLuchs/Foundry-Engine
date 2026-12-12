@@ -275,6 +275,7 @@ void ImageDrawRectangle(Image* dst, int x, int y, int w, int h, Color color);
 void ImageDrawCircle(Image* dst, int cx, int cy, int radius, Color color);
 void UnloadImage(Image image);
 Texture2D LoadTextureFromImage(Image image);
+Texture2D LoadTexture(const char* fileName);   // png jpg bmp tga
 void GenTextureMipmaps(Texture2D* texture);
 void SetTextureFilter(Texture2D texture, int filter);
 void SetTextureWrap(Texture2D texture, int wrap);

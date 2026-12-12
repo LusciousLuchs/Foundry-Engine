@@ -71,3 +71,14 @@ Renders one frame through the scene's saved camera and exits. Commands are appli
 ## Not yet
 Parenting/hierarchy, glTF models and textures, rotate/scale gizmos (use Q/E, `-`/`=` or the console),
 multi-select, a game-object/behaviour system. Scenes are static; physics hooks come with the engine's physics layer.
+
+## Map editing and play-test
+
+The editor is a 3D map editor and works for 2D games too (the `game2d` module and sprite batching are in the engine; see ARCHITECTURE.md).
+
+- **Gizmos:** `W` move, `E` rotate, `R` scale (centre cube = uniform). Drag a handle; values snap (`snap <n>` in the console, Shift = free). Each drag is one undoable command. Shift+click multi-selects; edits and Delete/Ctrl+D apply to all selected.
+- **Brush entities:** cube/sphere/cylinder/cone/plane/mesh accept `texture=<png>`, `tile=<n>` (world units per repeat; or `u,v`) and `solid=0|1`. Missing textures show a magenta checker.
+- **Gameplay entities:** `spawn` (player start, yaw from its rotation), `trigger` (invisible box volume), `marker` (named point). Any entity takes `prop.<name>=<value>` custom data (empty value removes it).
+- **Play-test (`P`, or `--play`):** first-person walk using `engine/scene/Collision.*` (`solidBoxes`, `Walker`/`stepWalker`, `triggersAt`, `findSpawn`). Trigger enter/exit and their props are logged. Esc/P returns to editing.
+- **Console extras:** `snap`, `mode`, `play`, `select <names>`, `assets [dir]`.
+- Sample map: `scenes/arena.script` (rebuild with `fscene scenes/arena.fscene --script scenes/arena.script`).

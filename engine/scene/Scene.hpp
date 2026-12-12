@@ -21,7 +21,8 @@ using foundry::compat::Color;
 using foundry::compat::Matrix;
 using foundry::compat::Vector3;
 
-enum class Kind { Cube, Sphere, Cylinder, Cone, Plane, Light, Mesh };
+enum class Kind { Cube, Sphere, Cylinder, Cone, Plane, Light, Mesh, Spawn, Trigger, Marker };
+bool isBrush(Kind k);   // visible geometry that can carry a texture and collide: cube sphere cylinder cone plane mesh
 const char* kindName(Kind k);
 bool parseKind(const std::string& s, Kind& out);
 
@@ -31,6 +32,10 @@ struct Entity {
     Vector3 pos{0, 0, 0}, rot{0, 0, 0}, scale{1, 1, 1};
     Color color{200, 200, 200, 255};
     std::string file;                        // meshes only: .obj path (relative to the scene file)
+    std::string texture;                     // brushes: image path (relative to the scene file); empty = flat colour
+    float tileU = 1, tileV = 1;              // world units per texture repeat
+    bool solid = true;                       // blocks the player in play mode (defaults per kind)
+    std::map<std::string, std::string> props; // free-form game data: prop.<name>=<value>
     float range = 8.0f, intensity = 10.0f;   // lights only
     bool visible = true;
 };
@@ -76,6 +81,8 @@ public:
     bool canRedo() const { return !redo_.empty(); }
     uint64_t revision() const { return rev_; }   // bumps on every change, incl. undo/redo
 
+    // Path of an asset named in the scene (mesh/texture): absolute paths stay, others are relative to the scene file.
+    std::string resolvePath(const std::string& file) const;
     // Directory that mesh paths are relative to (set automatically by load()).
     void setBaseDir(const std::string& dir) { baseDir_ = dir; models_.clear(); }
     // Loaded (and cached) OBJ for a mesh path, or nullptr with `error` set.

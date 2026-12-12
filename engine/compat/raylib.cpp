@@ -446,6 +446,11 @@ void DrawMesh(Mesh m, Material mat, Matrix t) {
         return V3(p, n, col);
     };
     int tris = m.indices ? m.triangleCount : m.vertexCount / 3;
+    // A textured material on the built-in lit path: world-space box projection (the texture keeps a fixed size in the
+    // world however a brush is scaled). params[0], params[1] = world units per repeat (0 means 1).
+    const int litTex = mat.maps ? int(mat.maps[MATERIAL_MAP_ALBEDO].texture.id) : 0;
+    const float tileU = mat.params[0] > 0 ? mat.params[0] : 1.0f, tileV = mat.params[1] > 0 ? mat.params[1] : 1.0f;
+    if (litTex) S().rend.setLitTexture(litTex);
     for (int k = 0; k < tris; ++k) {
         int i0 = m.indices ? m.indices[k * 3] : k * 3, i1 = m.indices ? m.indices[k * 3 + 1] : k * 3 + 1,
             i2 = m.indices ? m.indices[k * 3 + 2] : k * 3 + 2;
@@ -454,8 +459,18 @@ void DrawMesh(Mesh m, Material mat, Matrix t) {
             Vector3 n = faceNormal({v0.x, v0.y, v0.z}, {v1.x, v1.y, v1.z}, {v2.x, v2.y, v2.z});
             v0.nx = v1.nx = v2.nx = n.x; v0.ny = v1.ny = v2.ny = n.y; v0.nz = v1.nz = v2.nz = n.z;
         }
+        if (litTex) {
+            Vertex3D* vs[3] = {&v0, &v1, &v2};
+            float ax = std::fabs(v0.nx), ay = std::fabs(v0.ny), az = std::fabs(v0.nz);
+            for (Vertex3D* v : vs) {
+                if (ax >= ay && ax >= az) { v->u = v->z / tileU; v->v = -v->y / tileV; }
+                else if (ay >= az) { v->u = v->x / tileU; v->v = v->z / tileV; }
+                else { v->u = v->x / tileU; v->v = -v->y / tileV; }
+            }
+        }
         S().rend.tri(v0, v1, v2);
     }
+    if (litTex) S().rend.setLitTexture(0);
 }
 
 // ---- mesh generation (unindexed triangle lists with normals) ----

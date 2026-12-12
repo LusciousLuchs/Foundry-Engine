@@ -2,6 +2,7 @@
 layout(location = 0) in vec3 vWorld;
 layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec4 vColor;
+layout(location = 3) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 
 struct PointLight { vec4 posRange; vec4 colorIntensity; };
@@ -16,6 +17,7 @@ layout(set = 0, binding = 0) uniform Lights {
     PointLight pts[8];
 } L;
 layout(set = 0, binding = 1) uniform sampler2DShadow shadowMap;
+layout(set = 1, binding = 0) uniform sampler2D albedoMap;   // white 1x1 when the draw has no texture
 layout(push_constant) uniform PC { mat4 viewProj; vec4 camPos; } pc;
 
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -46,7 +48,8 @@ void main() {
     // Zero normal = unlit (debug lines, gizmos): output the colour as authored.
     if (dot(vNormal, vNormal) < 1e-6) { outColor = vColor; return; }
 
-    vec3 albedo = pow(vColor.rgb, vec3(2.2));
+    vec4 tex = texture(albedoMap, vUV);
+    vec3 albedo = pow(vColor.rgb, vec3(2.2)) * pow(tex.rgb, vec3(2.2));   // textures are sRGB-encoded
     vec3 v = normalize(pc.camPos.xyz - vWorld);
     vec3 n = normalize(vNormal);
     if (dot(n, v) < 0.0) n = -n;                       // two-sided
@@ -61,5 +64,5 @@ void main() {
         float att = w * w / (dist * dist + 1.0);
         col += shade(albedo, n, v, d / max(dist, 1e-4), L.pts[i].colorIntensity.rgb * L.pts[i].colorIntensity.w * att);
     }
-    outColor = vec4(pow(aces(col), vec3(1.0 / 2.2)), vColor.a);
+    outColor = vec4(pow(aces(col), vec3(1.0 / 2.2)), vColor.a * tex.a);
 }

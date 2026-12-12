@@ -30,7 +30,24 @@ Mesh* SceneRenderer::meshFor(const Scene& scene, const std::string& file) {
     return &(models_[file] = m);
 }
 
+Texture2D SceneRenderer::textureFor(const Scene& scene, const std::string& file) {
+    auto it = textures_.find(file);
+    if (it != textures_.end()) return it->second;
+    Texture2D t = LoadTexture(scene.resolvePath(file).c_str());
+    if (!t.id) {   // missing or unreadable: a loud magenta checker, as a game would want to notice
+        std::fprintf(stderr, "scene: cannot load texture '%s'\n", file.c_str());
+        Image c = GenImageChecked(64, 64, 8, 8, Color{220, 60, 200, 255}, Color{30, 30, 30, 255});
+        t = LoadTextureFromImage(c);
+        UnloadImage(c);
+    }
+    GenTextureMipmaps(&t);
+    SetTextureFilter(t, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(t, TEXTURE_WRAP_REPEAT);
+    return textures_[file] = t;
+}
+
 SceneRenderer::~SceneRenderer() {
+    for (auto& kv : textures_) UnloadTexture(kv.second);
     for (auto& kv : models_) UnloadMesh(kv.second);
     UnloadMesh(cube_); UnloadMesh(sphere_); UnloadMesh(cylinder_); UnloadMesh(cone_); UnloadMesh(plane_);
     UnloadMaterial(mat_);
@@ -51,10 +68,23 @@ void SceneRenderer::applyEnvironment(const Scene& s) {
 void SceneRenderer::drawEntities(const Scene& s, bool markers) {
     for (const Entity& e : s.entities) {
         if (!e.visible) continue;
-        if (e.kind == Kind::Light) {
-            if (markers) DrawSphereWires(e.pos, 0.3f, 6, 10, e.color);
+        if (e.kind == Kind::Light) { if (markers) DrawSphereWires(e.pos, 0.3f, 6, 10, e.color); continue; }
+        if (e.kind == Kind::Spawn) {
+            if (markers) {   // a green marker with an arrow showing which way the player faces (yaw about Y)
+                DrawSphereWires({e.pos.x, e.pos.y + 0.9f, e.pos.z}, 0.3f, 6, 10, e.color);
+                Vector3 f = Vector3Transform({0, 0, -1}, MatrixRotateY(e.rot.y * DEG2RAD));
+                Vector3 a{e.pos.x, e.pos.y + 0.9f, e.pos.z}, b = Vector3Add(a, Vector3Scale(f, 0.9f));
+                DrawLine3D(e.pos, a, e.color); DrawLine3D(a, b, e.color);
+                Vector3 side = Vector3Transform({0.18f, 0, 0.25f}, MatrixRotateY(e.rot.y * DEG2RAD));
+                DrawLine3D(b, Vector3Add(b, side), e.color); DrawLine3D(b, Vector3Add(b, {-side.x, 0, side.z}), e.color);
+            }
             continue;
         }
+        if (e.kind == Kind::Marker) {
+            if (markers) { for (int a = 0; a < 3; ++a) { Vector3 d{a == 0 ? 0.3f : 0, a == 1 ? 0.3f : 0, a == 2 ? 0.3f : 0}; DrawLine3D(Vector3Subtract(e.pos, d), Vector3Add(e.pos, d), e.color); } }
+            continue;
+        }
+        if (e.kind == Kind::Trigger) { if (markers) drawOutline(e, e.color); continue; }
         Matrix m = Scene::modelMatrix(e);
         const Mesh* mesh = &cube_;
         switch (e.kind) {
@@ -66,12 +96,14 @@ void SceneRenderer::drawEntities(const Scene& s, bool markers) {
             default: break;
         }
         mat_.maps[MATERIAL_MAP_ALBEDO].color = e.color;
+        mat_.maps[MATERIAL_MAP_ALBEDO].texture = e.texture.empty() ? Texture2D{0, 0, 0, 0, 0} : textureFor(s, e.texture);
+        mat_.params[0] = e.tileU; mat_.params[1] = e.tileV;
         DrawMesh(*mesh, mat_, m);
     }
 }
 
 void SceneRenderer::drawOutline(const Entity& e, Color c, const ObjMesh* model) {
-    if (e.kind == Kind::Light) { DrawSphereWires(e.pos, 0.42f, 8, 12, c); return; }
+    if (e.kind == Kind::Light || e.kind == Kind::Spawn || e.kind == Kind::Marker) { DrawSphereWires({e.pos.x, e.pos.y + (e.kind == Kind::Spawn ? 0.9f : 0.0f), e.pos.z}, 0.42f, 8, 12, c); return; }
     Matrix m = Scene::modelMatrix(e);
     Vector3 v[8];
     float h = e.kind == Kind::Plane ? 0.0f : 0.5f;

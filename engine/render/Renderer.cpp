@@ -149,7 +149,8 @@ bool Renderer::createPipelineLayouts() {
 
     VkPushConstantRange litPc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80};
     VkPipelineLayoutCreateInfo l{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    l.setLayoutCount = 1; l.pSetLayouts = &lightLayout_; l.pushConstantRangeCount = 1; l.pPushConstantRanges = &litPc;
+    VkDescriptorSetLayout litSets[2] = {lightLayout_, texLayout_};
+    l.setLayoutCount = 2; l.pSetLayouts = litSets; l.pushConstantRangeCount = 1; l.pPushConstantRanges = &litPc;
     if (f.vkCreatePipelineLayout(dev, &l, nullptr, &litLayout_) != VK_SUCCESS) return false;
     VkPushConstantRange uiPc{VK_SHADER_STAGE_VERTEX_BIT, 0, 16};
     VkPipelineLayoutCreateInfo l2{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -577,6 +578,7 @@ void Renderer::tri(const Vertex& a, const Vertex& b, const Vertex& c) {
     p[0] = a; p[1] = b; p[2] = c;
     Cmd cmd{}; cmd.kind = kLit; cmd.topo = Topo::Triangles; cmd.st = drawState(); cmd.overlay = overlay_;
     cmd.segment = curSeg_; cmd.first = nVerts_; cmd.count = 3; cmd.pass = uint8_t(curPass_);
+    cmd.texture = litTex_;
     nVerts_ += 3; pushCmd(cmd);
 }
 
@@ -588,6 +590,7 @@ void Renderer::line(const Vertex& a, const Vertex& b) {
     p[0].nx = p[0].ny = p[0].nz = p[1].nx = p[1].ny = p[1].nz = 0;   // unlit
     Cmd cmd{}; cmd.kind = kLit; cmd.topo = Topo::Lines; cmd.st = drawState(); cmd.overlay = overlay_;
     cmd.segment = curSeg_; cmd.first = nVerts_; cmd.count = 2; cmd.pass = uint8_t(curPass_);
+    cmd.texture = 1;
     nVerts_ += 2; pushCmd(cmd);
 }
 
@@ -886,6 +889,10 @@ void Renderer::endFrame() {
             if (p != bound) { f.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p); bound = p; lastKind = Kind(255); lastSeg = -2; lastTex = -1; }
             if (c.kind == kLit) {
                 if (lastKind != kLit) f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 0, 1, &R.lightSet, 0, nullptr);
+                if (c.texture != lastTex) {
+                    f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 1, 1, &textures_[size_t(c.texture - 1)].set, 0, nullptr);
+                    lastTex = c.texture;
+                }
                 if (c.segment != lastSeg) {
                     f.vkCmdPushConstants(cmd, litLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80, segs_[size_t(c.segment)].data());
                     lastSeg = c.segment;

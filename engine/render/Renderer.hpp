@@ -77,6 +77,9 @@ public:
         xf2_[0] = a; xf2_[1] = b; xf2_[2] = c; xf2_[3] = d; xf2_[4] = tx; xf2_[5] = ty; xf2On_ = on;
     }
 
+    // Albedo texture for following built-in lit triangles (0 = none). Vertices must carry uv.
+    void setLitTexture(int id) { litTex_ = id > 0 ? id : 1; }
+
     // ---- render state (applies to following draws) ----
     void setDepthTest(bool on) { st_.depthTest = on; }
     void setDepthWrite(bool on) { st_.depthWrite = on; }
@@ -215,6 +218,7 @@ private:
     std::vector<rhi::vk::Buffer> dead_[rhi::vk::kFramesInFlight];   // buffers waiting for their frame slot to retire
     uint32_t snapshotUniforms(int shader, const StdUniforms& u);
 
+    int litTex_ = 1;
     bool inFrame_ = false, overlay_ = false;
     int slot_ = 0, curSeg_ = -1;
     uint32_t nVerts_ = 0, maxVerts_ = 0, uboUsed_ = 0, uboSize_ = 0, dropped_ = 0;

@@ -79,6 +79,13 @@ Image LoadImage(const char* fileName) {
     std::vector<unsigned char> buf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     return LoadImageFromMemory("", buf.data(), int(buf.size()));
 }
+Texture2D LoadTexture(const char* fileName) {
+    Image im = LoadImage(fileName);
+    if (!im.data) return {0, 0, 0, 0, 0};
+    Texture2D t = LoadTextureFromImage(im);
+    UnloadImage(im);
+    return t;
+}
 Image GenImageChecked(int w, int h, int cx, int cy, Color a, Color b) {
     Image im{std::malloc(size_t(w) * size_t(h) * 4), w, h, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
     auto* p = static_cast<unsigned char*>(im.data);

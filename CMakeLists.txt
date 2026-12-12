@@ -20,7 +20,7 @@ else()
 endif()
 
 # Pure-C++ scene model + command interpreter (builds natively and for Windows).
-add_library(foundry_scene STATIC engine/scene/Scene.cpp engine/scene/Obj.cpp)
+add_library(foundry_scene STATIC engine/scene/Scene.cpp engine/scene/Obj.cpp engine/scene/Collision.cpp)
 target_link_libraries(foundry_scene PUBLIC foundry_core)
 add_executable(fscene tools/fscene.cpp)
 target_link_libraries(fscene PRIVATE foundry_scene)
