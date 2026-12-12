@@ -69,6 +69,13 @@ public:
     void tri(const Vertex& a, const Vertex& b, const Vertex& c);
     void line(const Vertex& a, const Vertex& b);
     void tri2D(const Vertex2D& a, const Vertex2D& b, const Vertex2D& c);   // pixels, origin top-left
+    // Textured quad in pixels (corner order TL, BL, BR, TR; xy[8], uv[8]), tinted by rgba. Consecutive quads on the
+    // same texture merge into one draw call, so thousands of sprites cost a handful of commands.
+    void sprite(const float xy[8], const float uv[8], const uint8_t rgba[4], int texture);
+    // Affine transform applied to every 2D draw (2D camera): x' = a*x + c*y + tx, y' = b*x + d*y + ty.
+    void set2DTransform(bool on, float a = 1, float b = 0, float c = 0, float d = 1, float tx = 0, float ty = 0) {
+        xf2_[0] = a; xf2_[1] = b; xf2_[2] = c; xf2_[3] = d; xf2_[4] = tx; xf2_[5] = ty; xf2On_ = on;
+    }
 
     // ---- render state (applies to following draws) ----
     void setDepthTest(bool on) { st_.depthTest = on; }
@@ -133,6 +140,8 @@ public:
     bool inFrame() const { return inFrame_; }
     rhi::vk::Context& context() { return ctx_; }
     uint32_t droppedVertices() const { return dropped_; }
+    struct FrameStats { uint32_t commands = 0, vertices = 0, passes = 0; };
+    FrameStats lastFrameStats() const { return stats_; }   // of the most recently completed frame
 
 private:
     struct State {
@@ -142,7 +151,7 @@ private:
         bool vpOn = false;
         int vp[4]{0, 0, 0, 0};
     };
-    enum Kind : uint8_t { kLit = 0, kUi = 1, kCustom = 2 };
+    enum Kind : uint8_t { kLit = 0, kUi = 1, kCustom = 2, kSprite = 3 };
     struct Cmd {
         Kind kind; Topo topo; State st;
         bool overlay = false;
@@ -189,8 +198,10 @@ private:
     FrameRes res_[rhi::vk::kFramesInFlight];
     VkDescriptorSetLayout lightLayout_ = nullptr, dynLayout_ = nullptr, texLayout_ = nullptr;
     VkDescriptorPool lightPool_ = nullptr, dynPool_ = nullptr, texPool_ = nullptr;
-    VkPipelineLayout litLayout_ = nullptr, uiLayout_ = nullptr, customLayout_ = nullptr, shadowLayout_ = nullptr;
-    VkShaderModule mods_[5]{};      // lit.vert lit.frag ui.vert ui.frag shadow.vert
+    VkPipelineLayout litLayout_ = nullptr, uiLayout_ = nullptr, customLayout_ = nullptr, shadowLayout_ = nullptr, spriteLayout_ = nullptr;
+    float xf2_[6]{1, 0, 0, 1, 0, 0};
+    bool xf2On_ = false;
+    VkShaderModule mods_[7]{};      // lit.vert lit.frag ui.vert ui.frag shadow.vert sprite.vert sprite.frag
     VkPipeline shadowPipe_ = nullptr;
     std::unordered_map<uint64_t, VkPipeline> pipes_;
     rhi::vk::Image shadow_;
@@ -222,6 +233,7 @@ private:
         float pts[kMaxPointLights][8];
     } lights_{};
     int nPoint_ = 0;
+    FrameStats stats_;
 };
 
 } // namespace foundry::render

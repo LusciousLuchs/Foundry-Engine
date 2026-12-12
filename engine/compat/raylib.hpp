@@ -17,6 +17,7 @@ constexpr float DEG2RAD = PI / 180.0f;
 constexpr float RAD2DEG = 180.0f / PI;
 
 struct Rectangle { float x, y, width, height; };
+struct Camera2D { Vector2 offset, target; float rotation, zoom; };
 struct Camera3D { Vector3 position, target, up; float fovy; int projection; };
 using Camera = Camera3D;
 enum { CAMERA_PERSPECTIVE = 0, CAMERA_ORTHOGRAPHIC = 1 };
@@ -338,10 +339,59 @@ void DrawLineV(Vector2 a, Vector2 b, Color c);
 void DrawLineEx(Vector2 a, Vector2 b, float thick, Color c);
 void DrawCircle(int cx, int cy, float radius, Color c);
 void DrawCircleV(Vector2 center, float radius, Color c);
+// ---- 2D camera: everything drawn between BeginMode2D and EndMode2D is transformed ----
+void BeginMode2D(Camera2D camera);
+void EndMode2D();
+Matrix GetCameraMatrix2D(Camera2D camera);
+Vector2 GetScreenToWorld2D(Vector2 position, Camera2D camera);
+Vector2 GetWorldToScreen2D(Vector2 position, Camera2D camera);
+
+// ---- textured 2D (batched: consecutive draws of one texture become one draw call) ----
+void DrawTexture(Texture2D texture, int x, int y, Color tint);
+void DrawTextureV(Texture2D texture, Vector2 position, Color tint);
+void DrawTextureEx(Texture2D texture, Vector2 position, float rotation, float scale, Color tint);
+void DrawTextureRec(Texture2D texture, Rectangle source, Vector2 position, Color tint);
+
+// ---- more 2D shapes ----
+void DrawPixel(int x, int y, Color c);
+void DrawPixelV(Vector2 p, Color c);
+void DrawRectangleLines(int x, int y, int w, int h, Color c);
+void DrawRectanglePro(Rectangle rec, Vector2 origin, float rotation, Color c);
+void DrawEllipse(int cx, int cy, float rx, float ry, Color c);
+void DrawEllipseLines(int cx, int cy, float rx, float ry, Color c);
+void DrawCircleSector(Vector2 center, float radius, float startAngle, float endAngle, int segments, Color c);
+void DrawPoly(Vector2 center, int sides, float radius, float rotation, Color c);
+void DrawPolyLines(Vector2 center, int sides, float radius, float rotation, Color c);
+void DrawLineStrip(const Vector2* points, int count, Color c);
+void DrawLineBezier(Vector2 start, Vector2 end, float thick, Color c);
+void DrawTriangleLines(Vector2 a, Vector2 b, Vector2 c, Color col);
+void DrawTriangleFan(const Vector2* points, int count, Color c);
+
+// ---- 2D collision ----
+bool CheckCollisionRecs(Rectangle a, Rectangle b);
+bool CheckCollisionCircles(Vector2 c1, float r1, Vector2 c2, float r2);
+bool CheckCollisionCircleRec(Vector2 center, float radius, Rectangle rec);
+bool CheckCollisionPointCircle(Vector2 point, Vector2 center, float radius);
+bool CheckCollisionPointTriangle(Vector2 p, Vector2 a, Vector2 b, Vector2 c);
+Rectangle GetCollisionRec(Rectangle a, Rectangle b);    // overlap rectangle (zero size when apart)
+
+// ---- colour helpers ----
+inline Color Fade(Color c, float alpha) { alpha = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha; return {c.r, c.g, c.b, (unsigned char)(255.0f * alpha)}; }
+inline Color ColorAlpha(Color c, float alpha) { return Fade(c, alpha); }
+inline Color ColorLerp(Color a, Color b, float t) {
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    auto m = [&](unsigned char x, unsigned char y) { return (unsigned char)(float(x) + (float(y) - float(x)) * t); };
+    return {m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), m(a.a, b.a)};
+}
+
 void DrawRing(Vector2 center, float innerRadius, float outerRadius, float startAngle, float endAngle, int segments, Color color);
 void DrawCircleLines(int cx, int cy, float radius, Color c);
 void DrawCircleLinesV(Vector2 center, float radius, Color c);
 void DrawTriangle(Vector2 a, Vector2 b, Vector2 c, Color col);
+
+// ---- Foundry diagnostics ----
+struct RenderStats { unsigned commands, vertices, passes; };   // GPU commands / vertices submitted by the last completed frame
+RenderStats GetRenderStats();
 
 // ---- Foundry lighting extensions (no raylib equivalent) ----
 void SetSunLight(Vector3 direction, Color color, float intensity);

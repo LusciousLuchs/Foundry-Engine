@@ -57,6 +57,27 @@ inline Vector2 Vector2Lerp(Vector2 a, Vector2 b, float t) {
     return {a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)};
 }
 
+inline float Clamp(float v, float lo, float hi) { float r = v < lo ? lo : v; return r > hi ? hi : r; }
+inline float Lerp(float a, float b, float t) { return a + t * (b - a); }
+inline float Normalize(float v, float start, float end) { return (v - start) / (end - start); }
+inline float Remap(float v, float inStart, float inEnd, float outStart, float outEnd) { return (v - inStart) / (inEnd - inStart) * (outEnd - outStart) + outStart; }
+inline float Wrap(float v, float lo, float hi) { return v - (hi - lo) * std::floor((v - lo) / (hi - lo)); }
+inline Vector2 Vector2Zero() { return {0, 0}; }
+inline Vector2 Vector2One() { return {1, 1}; }
+inline Vector2 Vector2Negate(Vector2 v) { return {-v.x, -v.y}; }
+inline Vector2 Vector2Multiply(Vector2 a, Vector2 b) { return {a.x * b.x, a.y * b.y}; }
+inline Vector2 Vector2Divide(Vector2 a, Vector2 b) { return {a.x / b.x, a.y / b.y}; }
+inline float Vector2Angle(Vector2 a, Vector2 b) { return std::atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y); }
+inline Vector2 Vector2Rotate(Vector2 v, float angle) { float c = std::cos(angle), s = std::sin(angle); return {v.x * c - v.y * s, v.x * s + v.y * c}; }
+inline Vector2 Vector2MoveTowards(Vector2 v, Vector2 target, float maxDistance) {
+    float dx = target.x - v.x, dy = target.y - v.y, value = dx * dx + dy * dy;
+    if (value == 0 || (maxDistance >= 0 && value <= maxDistance * maxDistance)) return target;
+    float dist = std::sqrt(value);
+    return {v.x + dx / dist * maxDistance, v.y + dy / dist * maxDistance};
+}
+inline Vector2 Vector2Clamp(Vector2 v, Vector2 lo, Vector2 hi) { return {Clamp(v.x, lo.x, hi.x), Clamp(v.y, lo.y, hi.y)}; }
+inline Vector2 Vector2Reflect(Vector2 v, Vector2 normal) { float d = v.x * normal.x + v.y * normal.y; return {v.x - 2.0f * normal.x * d, v.y - 2.0f * normal.y * d}; }
+
 // ---- Vector3 ----
 inline Vector3 Vector3Add(Vector3 a, Vector3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 inline Vector3 Vector3Subtract(Vector3 a, Vector3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }

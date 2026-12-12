@@ -51,6 +51,9 @@ struct State {
     Vector3 camPos{0, 0, 0};
     bool overlay3D = false;
     int rtId = 0;                            // BeginTextureMode target (renderer id), 0 = window
+    Camera2D cam2d{{0, 0}, {0, 0}, 0, 1};
+    bool cam2dOn = false;
+    float xf[6]{1, 0, 0, 1, 0, 0};           // cam2d as an affine transform
     int activeShader = 0;                    // BeginShaderMode
     Matrix view = MatrixIdentity(), proj = MatrixIdentity();
     bool in3D = false;
@@ -77,7 +80,9 @@ void quad2DCustom(int shader, int tex, const Vector2 p[4], const Vector2 uv[4], 
     u.diffuse[0] = u.diffuse[1] = u.diffuse[2] = u.diffuse[3] = 1.0f;
     Vertex3D v[6];
     const int order[6] = {0, 1, 2, 0, 2, 3};   // TL BL BR / TL BR TR
-    for (int i = 0; i < 6; ++i) { const int k = order[i]; v[i] = {p[k].x, p[k].y, 0, uv[k].x, uv[k].y, 0, 0, 1, c.r, c.g, c.b, c.a}; }
+    Vector2 q[4] = {p[0], p[1], p[2], p[3]};
+    if (s.cam2dOn) for (auto& pt : q) { float nx = s.xf[0] * pt.x + s.xf[2] * pt.y + s.xf[4]; pt.y = s.xf[1] * pt.x + s.xf[3] * pt.y + s.xf[5]; pt.x = nx; }
+    for (int i = 0; i < 6; ++i) { const int k = order[i]; v[i] = {q[k].x, q[k].y, 0, uv[k].x, uv[k].y, 0, 0, 1, c.r, c.g, c.b, c.a}; }
     s.rend.setCullBack(false);
     s.rend.drawCustom(shader, v, 6, render::Topo::Triangles, u, tex);
     s.rend.setCullBack(true);
@@ -149,6 +154,7 @@ void BeginDrawing() {
     State& s = S();
     s.resized = s.win.resizedFlag();   // the renderer consumes it and rebuilds the swapchain
     s.inFrame = s.rend.beginFrame(s.clear[0], s.clear[1], s.clear[2], s.clear[3]);
+    s.cam2dOn = false;
 }
 void EndDrawing() {
     State& s = S();
@@ -763,8 +769,12 @@ void DrawTexturePro(Texture2D tex, Rectangle src, Rectangle dst, Vector2 origin,
     float vT = src.y / th, vB = (src.y + src.height) / th;
     Vector2 p[4] = {tl, bl, br, tr}, uv[4] = {{uL, vT}, {uL, vB}, {uR, vB}, {uR, vT}};
     State& s = S();
-    int shader = s.activeShader ? s.activeShader : defaultShaderId();
-    quad2DCustom(shader, int(tex.id), p, uv, tint);
+    if (s.activeShader) { quad2DCustom(s.activeShader, int(tex.id), p, uv, tint); return; }
+    // the common case: the built-in batched sprite pipeline (merges with neighbouring quads of the same texture)
+    float xy[8] = {p[0].x, p[0].y, p[1].x, p[1].y, p[2].x, p[2].y, p[3].x, p[3].y};
+    float tc[8] = {uv[0].x, uv[0].y, uv[1].x, uv[1].y, uv[2].x, uv[2].y, uv[3].x, uv[3].y};
+    const uint8_t col[4] = {tint.r, tint.g, tint.b, tint.a};
+    s.rend.sprite(xy, tc, col, int(tex.id));
 }
 
 // ================= render textures =================
@@ -841,6 +851,29 @@ void rlOrtho(double l, double r, double b, double t, double n, double f) {
 }
 int rlGetVersion() { return 3; }   // RL_OPENGL_33
 
+// ================= 2D camera =================
+static void setCam2D(const Camera2D& c) {
+    State& s = S();
+    const float r = c.rotation * DEG2RAD, cs = std::cos(r), sn = std::sin(r);
+    const float a = c.zoom * cs, b = c.zoom * sn, cc = -c.zoom * sn, d = c.zoom * cs;
+    s.xf[0] = a; s.xf[1] = b; s.xf[2] = cc; s.xf[3] = d;
+    s.xf[4] = c.offset.x - (a * c.target.x + cc * c.target.y);
+    s.xf[5] = c.offset.y - (b * c.target.x + d * c.target.y);
+    s.cam2d = c; s.cam2dOn = true;
+    s.rend.set2DTransform(true, s.xf[0], s.xf[1], s.xf[2], s.xf[3], s.xf[4], s.xf[5]);
+}
+void BeginMode2D(Camera2D c) { setCam2D(c); }
+void EndMode2D() { S().cam2dOn = false; S().rend.set2DTransform(false); }
+Matrix GetCameraMatrix2D(Camera2D c) {
+    const float r = c.rotation * DEG2RAD, cs = std::cos(r), sn = std::sin(r);
+    Matrix m = MatrixMultiply(MatrixTranslate(-c.target.x, -c.target.y, 0), MatrixRotate({0, 0, 1}, r));
+    m = MatrixMultiply(m, MatrixScale(c.zoom, c.zoom, 1));
+    (void)cs; (void)sn;
+    return MatrixMultiply(m, MatrixTranslate(c.offset.x, c.offset.y, 0));
+}
+Vector2 GetWorldToScreen2D(Vector2 p, Camera2D c) { Vector3 v = Vector3Transform({p.x, p.y, 0}, GetCameraMatrix2D(c)); return {v.x, v.y}; }
+Vector2 GetScreenToWorld2D(Vector2 p, Camera2D c) { Vector3 v = Vector3Transform({p.x, p.y, 0}, MatrixInvert(GetCameraMatrix2D(c))); return {v.x, v.y}; }
+
 // ================= render state =================
 void rlEnableDepthMask() { S().rend.setDepthWrite(true); }
 void rlDisableDepthMask() { S().rend.setDepthWrite(false); }
@@ -855,6 +888,8 @@ void BeginBlendMode(int mode) {
 void EndBlendMode() { S().rend.setBlend(render::Blend::Alpha); }
 void BeginScissorMode(int x, int y, int w, int h) { S().rend.setScissor(true, x, y, w, h); }
 void EndScissorMode() { S().rend.setScissor(false, 0, 0, 0, 0); }
+
+RenderStats GetRenderStats() { auto st = S().rend.lastFrameStats(); return {st.commands, st.vertices, st.passes}; }
 
 // ================= lighting extensions =================
 void SetSunLight(Vector3 d, Color c, float k) { S().rend.setSun(d.x, d.y, d.z, c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, k); }

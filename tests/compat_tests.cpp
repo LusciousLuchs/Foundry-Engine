@@ -59,6 +59,24 @@ int main() {
         CHECK(!GetRayCollisionMesh({{5, 5, 10}, {0, 0, -1}}, c, MatrixIdentity()).hit);
         UnloadMesh(c);
     }
+    {   // 2D collision + camera
+        CHECK(CheckCollisionRecs({0, 0, 10, 10}, {9, 9, 5, 5}) && !CheckCollisionRecs({0, 0, 10, 10}, {10, 0, 5, 5}));   // touching edges do not overlap
+        Rectangle o = GetCollisionRec({0, 0, 10, 10}, {6, 4, 10, 10});
+        CHECK(o.x == 6 && o.y == 4 && o.width == 4 && o.height == 6);
+        CHECK(GetCollisionRec({0, 0, 1, 1}, {5, 5, 1, 1}).width == 0);
+        CHECK(CheckCollisionCircles({0, 0}, 5, {8, 0}, 3.01f) && !CheckCollisionCircles({0, 0}, 5, {9, 0}, 3));
+        CHECK(CheckCollisionCircleRec({15, 5}, 5.1f, {0, 0, 10, 10}) && !CheckCollisionCircleRec({20, 5}, 5, {0, 0, 10, 10}));
+        CHECK(CheckCollisionPointCircle({3, 4}, {0, 0}, 5) && !CheckCollisionPointCircle({4, 4}, {0, 0}, 5));
+        CHECK(CheckCollisionPointTriangle({1, 1}, {0, 0}, {4, 0}, {0, 4}) && !CheckCollisionPointTriangle({3, 3}, {0, 0}, {4, 0}, {0, 4}));
+        Camera2D cam{{400, 300}, {100, 50}, 30.0f, 2.0f};
+        CHECK(std::fabs(GetWorldToScreen2D({100, 50}, cam).x - 400) < 1e-3f && std::fabs(GetWorldToScreen2D({100, 50}, cam).y - 300) < 1e-3f);   // the target sits at the offset
+        Vector2 w{137.5f, -20.25f}, back = GetScreenToWorld2D(GetWorldToScreen2D(w, cam), cam);
+        CHECK(std::fabs(back.x - w.x) < 1e-2f && std::fabs(back.y - w.y) < 1e-2f);                                                          // round trip
+        Vector2 a = GetWorldToScreen2D({101, 50}, Camera2D{{0, 0}, {100, 50}, 0, 3.0f});
+        CHECK(std::fabs(a.x - 3.0f) < 1e-4f);                                                                                              // zoom scales
+        Color c = Fade(Color{10, 20, 30, 255}, 0.5f);
+        CHECK(c.a == 127 && ColorLerp(Color{0, 0, 0, 255}, Color{200, 100, 50, 255}, 0.5f).r == 100);
+    }
     CHECK(std::strcmp(GetFileExtension("a/b/gun.OBJ"), ".OBJ") == 0 && GetFileExtension("noext") == nullptr);
     CHECK(IsFileExtension("x.PNG", ".png") && IsFileExtension("x.jpg", ".png;.jpg") && !IsFileExtension("x.jpgx", ".jpg"));
     CHECK(std::strcmp(GetFileName("C:\\dir\\sub\\f.txt"), "f.txt") == 0 && std::strcmp(GetFileNameWithoutExt("/a/b/f.tar.gz"), "f.tar") == 0);

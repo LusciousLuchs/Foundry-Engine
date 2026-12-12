@@ -51,6 +51,14 @@ int main() {
         cmpV2("v2scale", fc::Vector2Scale(a2, s), Vector2Scale(ra2, s));
         cmpV2("v2norm", fc::Vector2Normalize(a2), Vector2Normalize(ra2));
         cmpV2("v2lerp", fc::Vector2Lerp(a2, b2, s), Vector2Lerp(ra2, rb2, s));
+        near("clamp", fc::Clamp(a.x, -0.5f, 0.7f), Clamp(a.x, -0.5f, 0.7f));
+        near("lerp1", fc::Lerp(a.x, b.x, s), Lerp(a.x, b.x, s));
+        near("remap", fc::Remap(a.x, -2, 2, 10, 20), Remap(a.x, -2, 2, 10, 20));
+        near("wrap", fc::Wrap(a.x * 5, -1, 1), Wrap(a.x * 5, -1, 1));
+        near("v2angle", fc::Vector2Angle(a2, b2), Vector2Angle(ra2, rb2));
+        cmpV2("v2rot", fc::Vector2Rotate(a2, ang), Vector2Rotate(ra2, ang));
+        cmpV2("v2move", fc::Vector2MoveTowards(a2, b2, 0.7f), Vector2MoveTowards(ra2, rb2, 0.7f));
+        cmpV2("v2refl", fc::Vector2Reflect(a2, fc::Vector2Normalize(b2)), Vector2Reflect(ra2, Vector2Normalize(rb2)));
         near("v2dist", fc::Vector2Distance(a2, b2), Vector2Distance(ra2, rb2));
         near("v2dot", fc::Vector2DotProduct(a2, b2), Vector2DotProduct(ra2, rb2));
         near("v2len", fc::Vector2Length(a2), Vector2Length(ra2));

@@ -4,6 +4,8 @@
 #include "rhi/vulkan/shaders/ui.vert.spv.h"
 #include "rhi/vulkan/shaders/ui.frag.spv.h"
 #include "rhi/vulkan/shaders/shadow.vert.spv.h"
+#include "rhi/vulkan/shaders/sprite.vert.spv.h"
+#include "rhi/vulkan/shaders/sprite.frag.spv.h"
 #include "compat/raymath.hpp"
 #include <cmath>
 #include <cstdio>
@@ -142,6 +144,8 @@ bool Renderer::createPipelineLayouts() {
     mods_[2] = makeModule(ctx_, ui_vert_spv, sizeof ui_vert_spv);
     mods_[3] = makeModule(ctx_, ui_frag_spv, sizeof ui_frag_spv);
     mods_[4] = makeModule(ctx_, shadow_vert_spv, sizeof shadow_vert_spv);
+    mods_[5] = makeModule(ctx_, sprite_vert_spv, sizeof sprite_vert_spv);
+    mods_[6] = makeModule(ctx_, sprite_frag_spv, sizeof sprite_frag_spv);
 
     VkPushConstantRange litPc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80};
     VkPipelineLayoutCreateInfo l{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -155,6 +159,10 @@ bool Renderer::createPipelineLayouts() {
     VkPipelineLayoutCreateInfo l3{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     l3.setLayoutCount = 2; l3.pSetLayouts = cs;
     if (f.vkCreatePipelineLayout(dev, &l3, nullptr, &customLayout_) != VK_SUCCESS) return false;
+    VkPushConstantRange spPc{VK_SHADER_STAGE_VERTEX_BIT, 0, 12};
+    VkPipelineLayoutCreateInfo l5{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    l5.setLayoutCount = 1; l5.pSetLayouts = &texLayout_; l5.pushConstantRangeCount = 1; l5.pPushConstantRanges = &spPc;
+    if (f.vkCreatePipelineLayout(dev, &l5, nullptr, &spriteLayout_) != VK_SUCCESS) return false;
     VkPushConstantRange shPc{VK_SHADER_STAGE_VERTEX_BIT, 0, 64};
     VkPipelineLayoutCreateInfo l4{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     l4.pushConstantRangeCount = 1; l4.pPushConstantRanges = &shPc;
@@ -211,6 +219,7 @@ VkPipeline Renderer::buildPipeline(const Cmd& c) {
     VkShaderModule vs, fs; VkPipelineLayout layout;
     if (c.kind == kLit) { vs = mods_[0]; fs = mods_[1]; layout = litLayout_; }
     else if (c.kind == kUi) { vs = mods_[2]; fs = mods_[3]; layout = uiLayout_; }
+    else if (c.kind == kSprite) { vs = mods_[5]; fs = mods_[6]; layout = spriteLayout_; }
     else { const Shader& s = shaders_[size_t(c.shader - 1)]; vs = s.vs; fs = s.fs; layout = customLayout_; }
 
     VkPipelineShaderStageCreateInfo st[2]{};
@@ -285,7 +294,7 @@ void Renderer::shutdown() {
     for (auto& kv : pipes_) if (kv.second) f.vkDestroyPipeline(dev, kv.second, nullptr);
     pipes_.clear();
     if (shadowPipe_) f.vkDestroyPipeline(dev, shadowPipe_, nullptr);
-    for (VkPipelineLayout l : {litLayout_, uiLayout_, customLayout_, shadowLayout_}) if (l) f.vkDestroyPipelineLayout(dev, l, nullptr);
+    for (VkPipelineLayout l : {litLayout_, uiLayout_, customLayout_, shadowLayout_, spriteLayout_}) if (l) f.vkDestroyPipelineLayout(dev, l, nullptr);
     for (auto m : mods_) if (m) f.vkDestroyShaderModule(dev, m, nullptr);
     for (auto& s : shaders_) { if (s.vs) f.vkDestroyShaderModule(dev, s.vs, nullptr); if (s.fs) f.vkDestroyShaderModule(dev, s.fs, nullptr); }
     for (auto& t : textures_) { if (t.sampler) f.vkDestroySampler(dev, t.sampler, nullptr); if (!t.external) ctx_.destroyImage(t.img); }
@@ -296,7 +305,7 @@ void Renderer::shutdown() {
     for (VkDescriptorPool p : {lightPool_, dynPool_, texPool_}) if (p) f.vkDestroyDescriptorPool(dev, p, nullptr);
     for (VkDescriptorSetLayout l : {lightLayout_, dynLayout_, texLayout_}) if (l) f.vkDestroyDescriptorSetLayout(dev, l, nullptr);
     shaders_.clear(); textures_.clear();
-    litLayout_ = uiLayout_ = customLayout_ = shadowLayout_ = nullptr; shadowPipe_ = nullptr; shadowSampler_ = nullptr;
+    litLayout_ = uiLayout_ = customLayout_ = shadowLayout_ = spriteLayout_ = nullptr; shadowPipe_ = nullptr; shadowSampler_ = nullptr;
     lightPool_ = dynPool_ = texPool_ = nullptr; lightLayout_ = dynLayout_ = texLayout_ = nullptr;
     for (auto& m : mods_) m = nullptr;
     ctx_.shutdown();
@@ -531,7 +540,7 @@ Renderer::State Renderer::drawState() const {
 }
 
 bool Renderer::sameBatch(const Cmd& a, const Cmd& b) const {
-    return a.kind == b.kind && a.kind != kCustom && a.topo == b.topo && a.segment == b.segment && a.overlay == b.overlay && a.pass == b.pass &&
+    return a.kind == b.kind && a.kind != kCustom && a.texture == b.texture && a.topo == b.topo && a.segment == b.segment && a.overlay == b.overlay && a.pass == b.pass &&
            a.st.vpOn == b.st.vpOn && (!a.st.vpOn || !std::memcmp(a.st.vp, b.st.vp, sizeof a.st.vp)) &&
            a.st.depthTest == b.st.depthTest && a.st.depthWrite == b.st.depthWrite && a.st.blend == b.st.blend &&
            a.st.scissorOn == b.st.scissorOn && (!a.st.scissorOn || (!std::memcmp(a.st.sc, b.st.sc, sizeof a.st.sc))) &&
@@ -587,7 +596,11 @@ void Renderer::tri2D(const Vertex2D& a, const Vertex2D& b, const Vertex2D& c) {
     Vertex* p = reserve(3);
     if (!p) return;
     const Vertex2D* in[3] = {&a, &b, &c};
-    for (int i = 0; i < 3; ++i) p[i] = {in[i]->x, in[i]->y, 0, 0, 0, 0, 0, 0, in[i]->r, in[i]->g, in[i]->b, in[i]->a};
+    for (int i = 0; i < 3; ++i) {
+        float x = in[i]->x, y = in[i]->y;
+        if (xf2On_) { float nx = xf2_[0] * x + xf2_[2] * y + xf2_[4]; y = xf2_[1] * x + xf2_[3] * y + xf2_[5]; x = nx; }
+        p[i] = {x, y, 0, 0, 0, 0, 0, 0, in[i]->r, in[i]->g, in[i]->b, in[i]->a};
+    }
     Cmd cmd{}; cmd.kind = kUi; cmd.topo = Topo::Triangles; cmd.st = st_;
     cmd.st.depthTest = cmd.st.depthWrite = false; cmd.pass = uint8_t(curPass_);
     cmd.first = nVerts_; cmd.count = 3;
@@ -613,6 +626,24 @@ uint32_t Renderer::snapshotUniforms(int shader, const StdUniforms& u) {
     uint32_t off = uboUsed_;
     uboUsed_ += slice;
     return off;
+}
+
+void Renderer::sprite(const float xy[8], const float uv[8], const uint8_t c[4], int texture) {
+    if (!inFrame_) return;
+    Vertex* p = reserve(6);
+    if (!p) return;
+    Vertex q[4];
+    for (int i = 0; i < 4; ++i) {
+        float x = xy[i * 2], y = xy[i * 2 + 1];
+        if (xf2On_) { float nx = xf2_[0] * x + xf2_[2] * y + xf2_[4]; y = xf2_[1] * x + xf2_[3] * y + xf2_[5]; x = nx; }
+        q[i] = {x, y, 0, uv[i * 2], uv[i * 2 + 1], 0, 0, 1, c[0], c[1], c[2], c[3]};
+    }
+    p[0] = q[0]; p[1] = q[1]; p[2] = q[2]; p[3] = q[0]; p[4] = q[2]; p[5] = q[3];
+    Cmd cmd{}; cmd.kind = kSprite; cmd.topo = Topo::Triangles; cmd.st = st_;
+    cmd.st.depthTest = cmd.st.depthWrite = false; cmd.pass = uint8_t(curPass_);
+    cmd.texture = texture > 0 ? texture : 1;
+    cmd.first = nVerts_; cmd.count = 6;
+    nVerts_ += 6; pushCmd(cmd);
 }
 
 void Renderer::drawCustom(int shader, const Vertex* v, uint32_t n, Topo topo, const StdUniforms& u, int texture) {
@@ -861,6 +892,12 @@ void Renderer::endFrame() {
                 }
             } else if (c.kind == kUi) {
                 if (lastKind != kUi) f.vkCmdPushConstants(cmd, uiLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, 12, uiPc);
+            } else if (c.kind == kSprite) {
+                if (lastKind != kSprite) f.vkCmdPushConstants(cmd, spriteLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, 12, uiPc);
+                if (c.texture != lastTex) {
+                    f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, spriteLayout_, 0, 1, &textures_[size_t(c.texture - 1)].set, 0, nullptr);
+                    lastTex = c.texture;
+                }
             } else {
                 f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, customLayout_, 0, 1, &R.dynSet, 1, &c.uboOffset);
                 if (c.texture != lastTex) {
@@ -915,6 +952,7 @@ void Renderer::endFrame() {
     drawPass(0, frame_.extent.width, frame_.extent.height);
     f.vkCmdEndRendering(cmd);
 
+    stats_ = {uint32_t(cmds_.size()), nVerts_, uint32_t(passes_.size())};
     bool shot = !shotPath_.empty();
     if (shot) ctx_.requestCapture();
     ctx_.endFrame(frame_);
