@@ -62,6 +62,8 @@ inline Vector3 Vector3Add(Vector3 a, Vector3 b) { return {a.x + b.x, a.y + b.y, 
 inline Vector3 Vector3Subtract(Vector3 a, Vector3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 inline Vector3 Vector3Scale(Vector3 v, float s) { return {v.x * s, v.y * s, v.z * s}; }
 inline Vector3 Vector3Negate(Vector3 v) { return {-v.x, -v.y, -v.z}; }
+inline Vector3 Vector3Min(Vector3 a, Vector3 b) { return {std::fmin(a.x, b.x), std::fmin(a.y, b.y), std::fmin(a.z, b.z)}; }
+inline Vector3 Vector3Max(Vector3 a, Vector3 b) { return {std::fmax(a.x, b.x), std::fmax(a.y, b.y), std::fmax(a.z, b.z)}; }
 inline float Vector3DotProduct(Vector3 a, Vector3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 inline Vector3 Vector3CrossProduct(Vector3 a, Vector3 b) {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};

@@ -18,6 +18,7 @@ Lightweight, fast, good lighting, reasonable physics, Vulkan primary, OpenGL sup
     physics/   interface + Jolt backend (own solver optional later)
     scene/     ECS, transforms, glTF loading
     compat/    raylib-style API (InitWindow, BeginDrawing, DrawModel, ...)
+    eaw/       Empire at War data formats + virtual file system (see EAW.md)
 
 ## Rendering
 - RHI modeled on Vulkan; Vulkan 1.3 (dynamic rendering, sync2), VMA.
