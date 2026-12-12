@@ -1,32 +1,19 @@
+// GDExtension entry point: registers the game's node classes with Godot. The whole game is C++; there are no
+// scripts in the project.
+#include "FlightDeck.hpp"
+#include "Hud.hpp"
+
 #include <gdextension_interface.h>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/defs.hpp>
 #include <godot_cpp/godot.hpp>
-#include <godot_cpp/classes/node3d.hpp>
-#include <godot_cpp/variant/utility_functions.hpp>
-#include <godot_cpp/classes/camera3d.hpp>
-#include <godot_cpp/classes/mesh_instance3d.hpp>
-#include <godot_cpp/classes/box_mesh.hpp>
-#include <godot_cpp/classes/directional_light3d.hpp>
 
 using namespace godot;
 
-class FlightDeck : public Node3D {
-    GDCLASS(FlightDeck, Node3D)
-protected:
-    static void _bind_methods() {}
-public:
-    void _ready() override {
-        UtilityFunctions::print("FlightDeck ready");
-        auto* cam = memnew(Camera3D); add_child(cam); cam->set_position(Vector3(3, 2, 4)); cam->look_at(Vector3());
-        auto* mi = memnew(MeshInstance3D); mi->set_mesh(memnew(BoxMesh)); add_child(mi);
-        auto* l = memnew(DirectionalLight3D); add_child(l); l->set_rotation_degrees(Vector3(-50, 30, 0));
-    }
-};
-
 static void initialize(ModuleInitializationLevel level) {
     if (level != MODULE_INITIALIZATION_LEVEL_SCENE) return;
-    GDREGISTER_CLASS(FlightDeck);
+    GDREGISTER_CLASS(fd::FdHud);
+    GDREGISTER_CLASS(fd::FlightDeck);
 }
 static void uninitialize(ModuleInitializationLevel) {}
 

@@ -13,3 +13,8 @@ rendering_device/driver="vulkan"
 rendering_device/driver.windows="d3d12"
 rendering_device/fallback_to_vulkan=true
 rendering_device/fallback_to_d3d12=true
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
