@@ -1,0 +1,5 @@
+build*/
+project/.godot/
+project/bin/
+project/assets/models/*.import
+*.blend1
