@@ -3,11 +3,18 @@
 namespace pac {
 
 static constexpr float kAiDt = 1.0f / 240.0f;
+static constexpr float kGSlew = 6.0f;   // g per second the AI pilot moves its load-factor demand
 
 // Bank-to-turn steering: roll the lift vector toward the acceleration the turn needs (plus 1 g against gravity),
 // then fly a load-factor loop on the elevator. Works for gentle cruise and full-deflection dogfighting alike.
 void steerTo(Aircraft& a, V3 dir, float maxG, float precision) {
     dir = norm(dir);
+    // do not ask for a climb the airspeed cannot pay for: the allowed flight-path angle grows with speed above the stall
+    {
+        const float h = std::sqrt(dir.x * dir.x + dir.z * dir.z);
+        const float gMax = clampf((a.ias / a.approachSpeed() - 1.15f) * 80.0f, 2.0f, 70.0f) * kDeg;
+        if (h > 1e-3f && std::atan2(dir.y, h) > gMax) dir = V3{dir.x / h * std::cos(gMax), std::sin(gMax), dir.z / h * std::cos(gMax)};
+    }
     const V3 f = a.forward(), u = a.up(), r = a.right();
     const float cosOff = clampf(dot(dir, f), -1, 1);
     const float off = std::acos(cosOff);
@@ -24,7 +31,9 @@ void steerTo(Aircraft& a, V3 dir, float maxG, float precision) {
     if (std::fabs(rollErr) > 70 * kDeg) gCmd = std::min(gCmd, 1.5f);      // roll first, then pull
     if (a.stallWarning > 0.4f) gCmd = std::min(gCmd, a.gLoad - 0.4f);       // ease off at the buffet
     a.ctl.roll = clampf(2.6f * rollErr - 0.55f * a.omega.x, -1, 1);
-    const float gErr = gCmd - a.gLoad;
+    // a pilot does not slam the stick: the demand moves at a few g per second, and the loop is damped on pitch rate
+    a.apGCmd += clampf(gCmd - a.apGCmd, -kGSlew * kAiDt, kGSlew * kAiDt);
+    const float gErr = a.apGCmd - a.gLoad;
     a.apPitchI = clampf(a.apPitchI + 0.9f * gErr * kAiDt, -1, 1);
     a.ctl.pitch = clampf(a.apPitchI + 0.22f * gErr - 0.25f * a.omega.z, -1, 1);
     // rudder: keep the ball centred, fine aim with the rudder when the target is almost on the nose
@@ -162,7 +171,8 @@ static void fighterThink(World& w, AIPilot& p, Aircraft& a, float dt) {
     steerTo(a, dir, p.maxG, 1.0f);
     holdSpeed(a, 400 * kKnot); a.ctl.wep = dist < 2500;
     // energy tactics: a slow Hellcat does not turn with a Zero
-    if (a.side == Nation::USN && t.def->type == Type::A6M && a.ias < 165 * kKnot && dist < 700 && dot(a.forward(), dir) < 0.9f) {
+    const bool drone = w.ai[size_t(t.id)] && w.ai[size_t(t.id)]->role == Role::Drone;
+    if (!drone && a.side == Nation::USN && t.def->type == Type::A6M && a.ias < 165 * kKnot && dist < 700 && dot(a.forward(), dir) < 0.9f) {
         p.state = AIState::Extend; p.timer = 12.0f; return;
     }
     // shooting: short bursts when the pipper is on
@@ -223,9 +233,31 @@ static void bomberThink(World& w, AIPilot& p, Aircraft& a, float dt) {
 
 void aiThink(World& w, AIPilot& p, float dt) {
     Aircraft& a = w.ac(p.id);
+    if (a.controllable() && a.status == Status::OnDeck && p.role == Role::Fighter && a.timeAlive > 3.0f) {
+        // deck launch: brakes off, full power, half flaps, keep straight down the deck, lift off at ~75 kt
+        const Ship& cv = w.ships[size_t(a.carrierId >= 0 ? a.carrierId : w.carrier)];
+        const Euler e = toEuler(a.rot);
+        a.ctl.brakes = false; a.ctl.throttle = 1; a.ctl.flaps = 0.5f; a.ctl.gearDown = true; a.ctl.hookDown = false; a.ctl.fire = false;
+        a.ctl.roll = clampf(-2 * e.bank - 0.5f * a.omega.x, -1, 1);
+        a.ctl.yaw = clampf(-10.0f * wrapPi(e.heading - cv.heading) + 1.5f * a.omega.y - 0.05f * cv.toLocal(a.pos).z, -1, 1);
+        a.ctl.pitch = a.ias > 72 * kKnot ? clampf(2.0f * (10 * kDeg - e.pitch) - 0.2f * a.omega.z, -1, 1) : 0.0f;
+        p.timer = 0;
+        return;
+    }
     if (!a.controllable() || a.status != Status::Flying) {
         if (a.status == Status::OnDeck) { a.ctl.brakes = true; a.ctl.throttle = 0.1f; }
         return;
+    }
+    // just off the deck: climb straight ahead, clean up gear and flaps
+    if (p.role == Role::Fighter && a.ctl.gearDown && a.ctl.flaps > 0 && p.timer < 12.0f && a.altitude < 400 && p.state == AIState::Cruise) {
+        p.timer += dt;
+        const Euler e = toEuler(a.rot);
+        if (a.vs > 2 && a.altitude > 25) a.ctl.gearDown = false;
+        if (a.ias > 110 * kKnot) a.ctl.flaps = 0;
+        a.ctl.throttle = 1;
+        steerTo(a, norm(V3{std::cos(e.heading), 0.12f, std::sin(e.heading)}), 2.5f);
+        if (p.timer >= 12.0f || a.altitude >= 400) { a.ctl.gearDown = false; a.ctl.flaps = 0; }
+        else return;
     }
     a.ctl.release = false;
     // bad damage: get out (USN parachutes) or nurse it away

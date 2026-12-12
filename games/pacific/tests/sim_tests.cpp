@@ -311,15 +311,18 @@ static void battle() {
         setupMission(w, m, t, 42);
         w.playerAutopilot = true;
         bool finite = true;
+        float playerMaxAlt = 0;
         const int secs = t == MissionType::Scramble ? 540 : 240;
         for (int i = 0; i < 240 * secs; ++i) {
             w.step(dt); updateMission(w, m, dt);
+            playerMaxAlt = std::max(playerMaxAlt, w.ac(w.player).altitude);
             if (i % 240 == 0) for (auto& a : w.aircraft) if (!std::isfinite(a->pos.x + a->pos.y + a->pos.z + a->vel.x + a->rot.w)) finite = false;
         }
         std::printf("  %s, %d s on autopilot: IJN lost %d, USN lost %d, bombs %d dropped / %d hit, carrier integrity %.2f, %d bullets live\n",
                     m.title.c_str(), secs, w.stats.losses[1], w.stats.losses[0], w.stats.bombsDropped, w.stats.bombsHit, w.carrierShip().integrity, int(w.bullets.size()));
         CHECK(finite);
         CHECK(w.stats.losses[1] >= 1);
+        CHECKV(playerMaxAlt > 1000, playerMaxAlt);   // the autopilot launches from the deck and climbs to the raid
     }
     // determinism
     float x[2];

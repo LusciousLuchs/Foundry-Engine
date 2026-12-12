@@ -222,6 +222,7 @@ struct Aircraft {
     float wingLift[2]{};      // N on the left / right wing for overstress
     int trappedWire = -1; float wirePayout = 0; int carrierId = -1; bool wheelsOnDeck = false; float sinkAtTouch = 0;
     float apPitchI = 0;       // autopilot / AI g-loop integrator
+    float apGCmd = 1;         // autopilot / AI rate-limited load-factor demand
     float wreckTime = 0;
     float timeAlive = 0; int lastAttacker = -1; float lastHitTime = -100; int kills = 0;
     std::vector<HitMark> marks;
@@ -245,6 +246,7 @@ struct Aircraft {
     void startFire(int where);
     void detach(int part, const char* why);
     void bailOut();
+    bool useExtinguisher();
     void chargeGuns() { if (chargeTimer <= 0) chargeTimer = 2.0f; }   // hydraulic gun chargers clear feed jams
     bool gunUsable(int i) const;
     float approachSpeed() const;   // carrier approach IAS, m/s

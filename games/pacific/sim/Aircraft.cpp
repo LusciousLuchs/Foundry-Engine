@@ -821,6 +821,17 @@ void Aircraft::bailOut() {
     ctl.pitch = ctl.roll = ctl.yaw = 0; ctl.fire = false;
     event(EvKind::BailOut, P_PILOT, def->eye, "bailed out");
 }
+// Methyl-bromide / CO2 bottle on the engine section: one shot, works on an engine fire (not on a wing-tank fire).
+bool Aircraft::useExtinguisher() {
+    if (eng.extinguishers <= 0) return false;
+    eng.extinguishers = 0;
+    if (eng.fire > 0 && rng.chance(eng.running ? 0.6f : 0.85f)) {   // cutting the mixture first starves the fire
+        eng.fire = 0; event(EvKind::Extinguished, P_ENGINE, center(def->parts[P_ENGINE].box), "engine fire extinguished");
+        return true;
+    }
+    event(EvKind::Hit, P_ENGINE, center(def->parts[P_ENGINE].box), eng.fire > 0 ? "extinguisher fired: engine still burning" : "extinguisher fired");
+    return false;
+}
 bool Aircraft::gunUsable(int i) const {
     const GunDef& g = def->guns[size_t(i)];
     if (gunsJammed[i] || gunFeedJam[i] || ammo[size_t(i)] <= 0) return false;
