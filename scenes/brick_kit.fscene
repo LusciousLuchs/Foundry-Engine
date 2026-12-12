@@ -1,0 +1,19 @@
+# Foundry scene. One command per line; edit freely (see `help`).
+sun dir=-0.6,-0.8,-0.45 color=255,244,226 intensity=2.4
+ambient sky=70,82,110 ground=30,28,26
+shadow on=1 center=0,0.2,0 radius=1.4
+background color=26,30,42
+camera pos=1.25,1,1.45 target=0,0.2,0 fov=42
+mesh base pos=0,-0.064,0 file=../art/bricks/export/obj/plate_8x8.obj rot=0,0,0 scale=20,20,20 color=95,158,106
+mesh wall_left_1 pos=-0.4,0,-0.16 file=../art/bricks/export/obj/brick_1x4.obj rot=0,0,0 scale=20,20,20 color=217,74,90
+mesh wall_right_1 pos=0.4,0,-0.16 file=../art/bricks/export/obj/brick_1x4.obj rot=0,0,0 scale=20,20,20 color=217,74,90
+mesh wall_back_1 pos=0,0,-0.56 file=../art/bricks/export/obj/brick_1x6.obj rot=0,90,0 scale=20,20,20 color=242,240,234
+mesh wall_left_2 pos=-0.4,0.192,-0.16 file=../art/bricks/export/obj/brick_1x4.obj rot=0,0,0 scale=20,20,20 color=242,240,234
+mesh wall_right_2 pos=0.4,0.192,-0.16 file=../art/bricks/export/obj/brick_1x4.obj rot=0,0,0 scale=20,20,20 color=242,240,234
+mesh wall_back_2 pos=0,0.192,-0.56 file=../art/bricks/export/obj/brick_1x6.obj rot=0,90,0 scale=20,20,20 color=217,74,90
+mesh roof pos=0,0.384,-0.16 file=../art/bricks/export/obj/plate_6x6.obj rot=0,0,0 scale=20,20,20 color=63,106,216
+mesh roof_slope_l pos=-0.32,0.448,-0.16 file=../art/bricks/export/obj/slope_2x2.obj rot=0,-90,0 scale=20,20,20 color=255,122,61
+mesh roof_slope_r pos=0.32,0.448,-0.16 file=../art/bricks/export/obj/slope_2x2.obj rot=0,90,0 scale=20,20,20 color=255,122,61
+mesh path_1 pos=0,0,0.32 file=../art/bricks/export/obj/tile_2x2.obj rot=0,0,0 scale=20,20,20 color=216,191,145
+mesh pillar pos=-0.56,0,-0.48 file=../art/bricks/export/obj/brick_tall_1x2.obj rot=0,0,0 scale=20,20,20 color=35,169,156
+mesh crate pos=-0.48,0,0.48 file=../art/bricks/export/obj/brick_2x2.obj rot=0,0,0 scale=20,20,20 color=246,201,69

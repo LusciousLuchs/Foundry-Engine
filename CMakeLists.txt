@@ -110,6 +110,9 @@ if(FOUNDRY_BUILD_TESTS)
   add_executable(scene_tests tests/scene_tests.cpp)
   target_link_libraries(scene_tests PRIVATE foundry_scene)
   add_test(NAME scene_tests COMMAND scene_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  add_executable(brick_tests tests/brick_tests.cpp)
+  target_link_libraries(brick_tests PRIVATE foundry_scene)
+  add_test(NAME brick_tests COMMAND brick_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
   # Optional: verify compat math against the real raymath.h of the game being ported.
   if(FOUNDRY_RAYLIB_DIR)
