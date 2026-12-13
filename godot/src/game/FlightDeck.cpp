@@ -265,7 +265,7 @@ void FlightDeck::playerInput(float dt) {
         else { c.diveBrakes = !c.diveBrakes; flash(c.diveBrakes ? "Dive brakes open" : "Dive brakes closed"); }
     }
     if (pressed(KEY_ENTER) || pressed(KEY_KP_ENTER) || joyPressed(JOY_BUTTON_A)) {
-        if (a->bombAboard && a->status == Status::Flying) { c.release = true; flash(a->def->torpedo ? "Torpedo away" : "Bomb away"); }
+        if (a->bombAboard && a->status == Status::Flying) { c.release = true; flash(a->torpedoLoad ? "Torpedo away" : "Bomb away"); }
         else if (a->def->bombKg > 0 && !a->bombAboard) flash("Nothing left to drop");
     }
     c.brakes = held(KEY_B) || (pad && in->get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT) > 0.5f);

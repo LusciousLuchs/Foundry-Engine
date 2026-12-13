@@ -221,7 +221,7 @@ void gunsight(const Aircraft& a, const CameraState& cam) {
         const Vector2 d{std::cos(an), std::sin(an)};
         H->line({c.x + d.x * 8, c.y + d.y * 8}, {c.x + d.x * 22 * mil, c.y + d.y * 22 * mil}, 1.5f, sc);
     }
-    if (a.def->bombKg > 0 && a.bombAboard && !a.def->torpedo) {   // dive bombers: the sight also gives the release cue
+    if (a.def->bombKg > 0 && a.bombAboard && !a.torpedoLoad) {   // dive bombers: the sight also gives the release cue
         const float alt = a.altitude / kFoot;
         if (alt < 3000 && a.vs < -20) H->textC("RELEASE", c.x, c.y + 60 * mil, 11, kAmber);
     }
@@ -491,7 +491,7 @@ void instrumentPanel(const Aircraft& a) {
     }
     H->text("ROUNDS", cx - 410, y2 + 12, 9, kDim);
     if (a.def->bombKg > 0) {
-        std::snprintf(b, sizeof b, "%s %s", a.def->torpedo ? "TORPEDO" : "BOMB", a.bombAboard ? "ARMED" : "gone");
+        std::snprintf(b, sizeof b, "%s %s", a.torpedoLoad ? "TORPEDO" : "BOMB", a.bombAboard ? "ARMED" : "gone");
         H->text(b, cx - 410, y2 + 28, 9, a.bombAboard ? kAmber : kDim);
     }
 }

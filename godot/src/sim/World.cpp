@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "World.hpp"
 #include "AI.hpp"
 #include <cstdio>
@@ -55,73 +56,6 @@ int World::homeCarrier(const Aircraft& a) const {
     return carrierOf(a.side);
 }
 
-static void mount(Ship& s, V3 p, int kind, int barrels, int side) {
-    AAMount m; m.local = p; m.kind = kind; m.barrels = barrels; m.side = side; s.aa.push_back(m);
-}
-
-int World::addCarrierGroup(Nation side, V3 pos, float heading, float speedKts) {
-    Ship cv;
-    cv.id = int(ships.size()); cv.carrier = true; cv.side = side;
-    cv.pos = pos; cv.heading = cv.baseHeading = cv.targetHeading = heading; cv.speed = cv.targetSpeed = speedKts * kKnot;
-    if (side == Nation::USN) {
-        // Essex-class style: big island to starboard, 5in/38 twin turrets fore and aft of it, single 5in on the port
-        // gallery, 40mm quads at bow, stern and on sponsons, 20mm all along the deck edges. Hydraulic arresting gear.
-        cv.name = "USS Coral Strait (CV)";
-        cv.length = 262; cv.beam = 28; cv.deckY = 17.0f; cv.draft = 8.5f; cv.deckAft = -130; cv.deckFwd = 128; cv.deckHalfW = 15.5f;
-        cv.island = {{-8, 17, 12.0f}, {32, 40, 18.5f}};
-        cv.wires = {-106, -100, -94, -88, -82, -76};
-        for (float x : {38.0f, 24.0f, -12.0f, -26.0f}) mount(cv, {x, 24, 13}, 0, 2, 1);
-        for (float x : {80.0f, 60.0f, -70.0f, -90.0f}) mount(cv, {x, 14.5f, -15.5f}, 0, 1, -1);
-        mount(cv, {118, 15, 0}, 1, 4, 0); mount(cv, {-122, 14, 0}, 1, 4, 0);
-        mount(cv, {50, 15, 15.5f}, 1, 4, 1); mount(cv, {-50, 15, 15.5f}, 1, 4, 1);
-        mount(cv, {30, 15, -16}, 1, 4, -1); mount(cv, {-30, 15, -16}, 1, 4, -1); mount(cv, {12, 32, 15}, 1, 4, 1);
-        for (float x = -110; x <= 110; x += 44) { mount(cv, {x, 15.5f, 16.5f}, 2, 1, 1); mount(cv, {x + 20, 15.5f, -16.5f}, 2, 1, -1); }
-    } else {
-        // Shokaku-class style: lower freeboard, a small island well forward to starboard, the funnels trunked down
-        // and out to starboard below the deck, eight twin 12.7cm/40 HA mounts on sponsons and triple 25mm mounts in
-        // galleries along both sides. Transverse arresting wires (Kure type) and the deck landing lights aft.
-        cv.name = "IJN Amagumo (CV)";
-        cv.length = 257; cv.beam = 26; cv.deckY = 15.0f; cv.draft = 8.9f; cv.deckAft = -124; cv.deckFwd = 118; cv.deckHalfW = 14.5f;
-        cv.island = {{38, 15, 11.0f}, {52, 30, 15.0f}};
-        for (int i = 0; i < 8; ++i) cv.wires.push_back(-104.0f + 4.2f * float(i));
-        cv.wireHalfW = 10.5f;
-        for (float x : {92.0f, 74.0f, -66.0f, -84.0f}) { mount(cv, {x, 12.5f, 15.0f}, 3, 2, 1); mount(cv, {x, 12.5f, -15.0f}, 3, 2, -1); }
-        for (float x : {104.0f, 58.0f, 20.0f, -20.0f, -48.0f, -100.0f}) { mount(cv, {x, 13.5f, 15.5f}, 4, 3, 1); mount(cv, {x - 8, 13.5f, -15.5f}, 4, 3, -1); }
-        mount(cv, {-118, 13, 0}, 4, 3, 0); mount(cv, {46, 31, 13}, 4, 3, 1);
-        // landing lights on the port deck edge: the sight line through both lamps is a 4 degree glide path
-        const float glide = std::tan(4.0f * kDeg);
-        for (int k = 0; k < 2; ++k) {
-            const float zz = k == 0 ? -cv.deckHalfW - 0.8f : cv.deckHalfW + 0.8f;
-            cv.landingLights.push_back({{-72.0f, cv.deckY + 0.6f, zz}, false});
-            cv.landingLights.push_back({{-86.0f, cv.deckY + 0.6f + 14.0f * glide, zz}, true});
-        }
-    }
-    ships.push_back(cv);
-    const int cvId = cv.id;
-    // destroyer screen
-    const V3 fwd{std::cos(heading), 0, std::sin(heading)}, right{-std::sin(heading), 0, std::cos(heading)};
-    const char* usNames[3] = {"USS Halvorsen (DD)", "USS Tarrant (DD)", "USS Becket (DD)"};
-    const char* ijnNames[3] = {"IJN Kumokaze (DD)", "IJN Yukigumo (DD)", "IJN Asanami (DD)"};
-    V3 offs[3] = {fwd * 1800 + right * -1300, fwd * 1800 + right * 1300, fwd * -2000};
-    for (int i = 0; i < 3; ++i) {
-        Ship dd;
-        dd.id = int(ships.size()); dd.name = side == Nation::USN ? usNames[i] : ijnNames[i]; dd.carrier = false; dd.side = side;
-        dd.pos = pos + offs[i]; dd.heading = dd.baseHeading = dd.targetHeading = heading; dd.speed = dd.targetSpeed = speedKts * kKnot;
-        dd.length = 115; dd.beam = 11.5f; dd.deckY = 7; dd.draft = 4; dd.deckAft = -57; dd.deckFwd = 57; dd.deckHalfW = 5.5f;
-        dd.island = {{8, 7, -3}, {22, 17, 3}}; dd.turnRate = 3.0f * kDeg;
-        if (side == Nation::USN) {
-            for (float x : {42.0f, 32.0f, -22.0f, -34.0f, -46.0f}) mount(dd, {x, 9, 0}, 0, 1, 0);
-            for (float x : {4.0f, -10.0f}) { mount(dd, {x, 10, 4.5f}, 1, 2, 1); mount(dd, {x, 10, -4.5f}, 1, 2, -1); }
-            mount(dd, {16, 11, 4}, 2, 1, 1); mount(dd, {16, 11, -4}, 2, 1, -1);
-        } else {   // Kagero-class style: 12.7cm/50 low-angle guns (no AA director), a few 25mm
-            for (float x : {-8.0f, 6.0f}) { mount(dd, {x, 10, 4.0f}, 4, 3, 1); mount(dd, {x, 10, -4.0f}, 4, 3, -1); }
-            mount(dd, {18, 12, 0}, 4, 2, 0);
-        }
-        ships.push_back(dd);
-    }
-    return cvId;
-}
-
 // ---------------- contacts ----------------
 float World::waterHeight(V3) const { return 0; }
 
@@ -129,31 +63,73 @@ ContactQuery World::contact(V3 p) const {
     ContactQuery q;
     for (const Ship& s : ships) {
         const V3 d = p - s.pos;
-        if (d.x * d.x + d.z * d.z > (s.length * 0.6f) * (s.length * 0.6f) || p.y > s.deckY + 30) continue;
+        if (d.x * d.x + d.z * d.z > (s.length * 0.6f) * (s.length * 0.6f) || p.y > s.deckY + 45) continue;
         const V3 l = s.toLocal(p);
-        if (l.x > s.island.lo.x && l.x < s.island.hi.x && l.z > s.island.lo.z && l.z < s.island.hi.z && l.y > s.island.lo.y && l.y < s.island.hi.y) {
-            q.kind = ContactQuery::Obstacle; q.depth = 1; return q;
-        }
+        auto inBox = [&](const Box& b) { return l.x > b.lo.x && l.x < b.hi.x && l.z > b.lo.z && l.z < b.hi.z && l.y > b.lo.y && l.y < b.hi.y; };
+        if (inBox(s.island)) { q.kind = ContactQuery::Obstacle; q.depth = 1; q.what = "hit the ship"; return q; }
+        for (const Box& b : s.structure) if (inBox(b)) { q.kind = ContactQuery::Obstacle; q.depth = 1; q.what = "hit the ship"; return q; }
         const bool overDeck = l.x > s.deckAft && l.x < s.deckFwd && std::fabs(l.z) < s.deckHalfW;
-        if (overDeck && l.y < s.deckY && l.y > s.deckY - 3.0f) {
+        if (s.carrier && overDeck && l.y < s.deckY && l.y > s.deckY - 3.0f) {
             for (const DeckHole& h : s.holes)
-                if (h.repair < 1 && (l.x - h.x) * (l.x - h.x) + (l.z - h.z) * (l.z - h.z) < h.r * h.r * (1 - h.repair)) { q.kind = ContactQuery::Obstacle; q.depth = 1; return q; }
+                if (h.repair < 1 && (l.x - h.x) * (l.x - h.x) + (l.z - h.z) * (l.z - h.z) < h.r * h.r * (1 - h.repair)) { q.kind = ContactQuery::Obstacle; q.depth = 1; q.what = "hit the ship"; return q; }
             q.kind = ContactQuery::Deck; q.depth = s.deckY - l.y; q.normal = s.rot().rotate({0, 1, 0});
             q.surfaceVel = s.velAt(p); q.carrier = s.id;
             return q;
         }
         if (s.carrier && s.barrierUp && std::fabs(l.x - s.barrierX) < 0.6f && l.y < s.deckY + 1.4f && l.y > s.deckY && std::fabs(l.z) < 13) {
-            q.kind = ContactQuery::Obstacle; q.depth = 1; return q;
+            q.kind = ContactQuery::Obstacle; q.depth = 1; q.what = "hit the ship"; return q;
         }
         // hull (tapered at the bow)
         const float half = s.length * 0.48f;
-        if (l.x > -half && l.x < half && l.y > -s.draft && l.y < s.deckY - 0.5f) {
+        if (l.x > -half && l.x < half && l.y > -s.draft && l.y < s.deckY - (s.carrier ? 0.5f : 0.0f)) {
             const float taper = l.x > half * 0.55f ? 1.0f - (l.x - half * 0.55f) / (half * 0.45f) * 0.85f : 1.0f;
-            if (std::fabs(l.z) < s.beam * 0.5f * taper) { q.kind = ContactQuery::Obstacle; q.depth = 1; return q; }
+            if (std::fabs(l.z) < s.beam * 0.5f * taper) { q.kind = ContactQuery::Obstacle; q.depth = 1; q.what = "hit the ship"; return q; }
         }
+    }
+    // islands: the ground, and the jungle canopy above it
+    for (const Island& isl : islands) {
+        if (!isl.inside(p.x, p.z)) continue;
+        const float gh = isl.heightAt(p.x, p.z);
+        if (gh <= 0.0f) break;   // reef flat and lagoon: water
+        const float can = isl.canopyAt(p.x, p.z);
+        if (can > 0 && p.y < gh + can && p.y > gh - 0.5f) { q.kind = ContactQuery::Obstacle; q.depth = gh + can - p.y; q.what = "flew into the trees"; return q; }
+        if (p.y < gh) {
+            q.kind = ContactQuery::Ground; q.depth = gh - p.y; q.normal = isl.normalAt(p.x, p.z);
+            const Surface sf = isl.surfaceAt(p.x, p.z);
+            q.rough = sf == Surface::Runway ? 0.0f : sf == Surface::Road ? 0.25f : sf == Surface::Grass || sf == Surface::Camp ? 0.5f : sf == Surface::Sand ? 0.7f : 1.0f;
+            return q;
+        }
+        break;
     }
     if (p.y < waterHeight(p)) { q.kind = ContactQuery::Water; q.depth = waterHeight(p) - p.y; }
     return q;
+}
+
+float World::groundHeight(float x, float z) const {
+    for (const Island& isl : islands) if (isl.inside(x, z)) return isl.heightAt(x, z);
+    return -50.0f;
+}
+float World::surfaceY(float x, float z) const {
+    for (const Island& isl : islands) if (isl.inside(x, z)) { const float gh = isl.heightAt(x, z); return gh > 0 ? gh + isl.canopyAt(x, z) : 0.0f; }
+    return 0.0f;
+}
+int World::islandAt(float x, float z) const {
+    for (const Island& isl : islands) if (isl.inside(x, z) && isl.heightAt(x, z) > 0) return isl.id;
+    return -1;
+}
+bool World::isRunway(float x, float z, int* island, int* runway) const {
+    for (const Island& isl : islands) {
+        if (!isl.inside(x, z)) continue;
+        for (size_t r = 0; r < isl.runways.size(); ++r) {
+            const Runway& rw = isl.runways[r];
+            const V3 ab = rw.b - rw.a; const float L = len(V3{ab.x, 0, ab.z});
+            const V3 f = V3{ab.x, 0, ab.z} / std::max(L, 1.0f);
+            const V3 rel{x - rw.a.x, 0, z - rw.a.z};
+            const float al = dot(rel, f), ac = dot(rel, V3{-f.z, 0, f.x});
+            if (al > -10 && al < L + 10 && std::fabs(ac) < rw.halfWidth) { if (island) *island = isl.id; if (runway) *runway = int(r); return true; }
+        }
+    }
+    return false;
 }
 
 V3 World::hookForce(Aircraft& a, V3 hw, V3 hv, float dt) {
@@ -201,7 +177,10 @@ V3 World::hookForce(Aircraft& a, V3 hw, V3 hv, float dt) {
 }
 
 bool World::doomed(const Aircraft& a) const {
-    if (!a.alive() || a.pilot.dead || a.pilot.bailedOut) return true;
+    if (a.parked) {   // nobody aboard: destroyed when it burns, breaks or blows up
+        if (!a.alive() || a.wreck || a.eng.fire > 0) return true;
+        for (const Tank& t : a.tanks) if (t.fire > 0) return true;
+    } else if (!a.alive() || a.pilot.dead || a.pilot.bailedOut) return true;
     for (int p : {P_WING_IN_L, P_WING_IN_R, P_WING_OUT_L, P_WING_OUT_R, P_FUS_AFT})
         if (a.def->parts[p].present && a.parts[p].detached) return true;
     return false;
@@ -223,6 +202,7 @@ void World::step(float dt) {
     stepShips(dt);
     for (size_t i = 0; i < aircraft.size(); ++i) {
         Aircraft& a = *aircraft[i];
+        if (a.parked) { if (a.alive()) { a.ctl = Controls{}; a.ctl.brakes = true; a.ctl.gearDown = true; } a.step(dt, *this); handleEvents(a); continue; }
         if (ai[i] && (int(i) != player || playerAutopilot) && a.controllable()) aiThink(*this, *ai[i], dt);
         if (!a.controllable() && a.alive()) { a.ctl.fire = false; if (a.pilot.dead || a.pilot.bailedOut) { a.ctl.pitch *= 0.99f; } }
         a.step(dt, *this);
@@ -230,18 +210,19 @@ void World::step(float dt) {
         if (a.ctl.release && a.bombAboard && a.status == Status::Flying) {
             a.bombAboard = false; a.ctl.release = false;
             const V3 at = a.toWorld(center(a.def->parts[P_BOMB].box)) + a.up() * -0.3f;
-            if (a.def->torpedo) {
+            if (a.torpedoLoad) {
                 Torpedo t; t.pos = at; t.vel = a.vel + a.up() * -1.0f; t.owner = a.id; t.side = a.side;
                 t.heading = std::atan2(a.vel.z, a.vel.x);
                 torpedoes.push_back(t); stats.torpedoesDropped++;
                 if (int(i) == player) say("Torpedo away!", Msg::Info);
             } else {
-                Bomb b; b.pos = at; b.vel = a.vel + a.up() * -1.5f; b.kg = a.def->bombKg; b.owner = a.id;
+                Bomb b; b.pos = at; b.vel = a.vel + a.up() * -1.5f; b.kg = a.storeKg; b.owner = a.id;
                 bombs.push_back(b); stats.bombsDropped++;
             }
         }
         handleEvents(a);
     }
+    stepUnits(dt);
     stepBullets(dt);
     stepBombs(dt);
     stepTorpedoes(dt);
@@ -268,6 +249,13 @@ void World::fireGuns(Aircraft& a, float dt) {
             V3 dirB = norm(aimB - g.pos);
             const float tf = (g.convergence > 0 ? g.convergence : 300.0f) / ammoDef(g.belt[0]).mv;
             dirB.y += 0.5f * kG * tf * tf / (g.convergence > 0 ? g.convergence : 300.0f);
+            // an AI pilot strafing walks the burst onto the target: the guns' line pulled toward it, by at most
+            // about a degree and a half (the fine stick and rudder work the AI's steering does not model)
+            if (const AIPilot* ap = ai[size_t(a.id)].get(); ap && ap->aimValid && (a.id != player || playerAutopilot)) {
+                const V3 want = a.rot.unrotate(ap->aimDir);
+                const float ang = std::acos(clampf(dot(norm(dirB), want), -1, 1));
+                if (ang > 1e-4f) dirB = norm(norm(dirB) + (want - norm(dirB)) * std::min(1.0f, 0.026f / ang));
+            }
             dirB = norm(dirB + V3{0, a.rng.normal() * 0.0018f, a.rng.normal() * 0.0018f});
             Projectile p;
             p.kind = g.belt[a.gunBeltPos[i] % g.belt.size()]; a.gunBeltPos[i]++;
@@ -394,15 +382,78 @@ void World::stepBullets(float dt) {
             }
         }
         if (!p.alive) continue;
-        // ships and sea
-        if (p.pos.y < 45) {
+        // ground units, the ground, ships and the sea
+        const float gh = groundHeight(p.pos.x, p.pos.z);
+        if (gh > -5 && p.pos.y < gh + 14 && !units.empty()) {
+            const V3 mid = (p.prev + p.pos) * 0.5f;
+            const int cx = int(std::floor(mid.x / 16.0f)), cz = int(std::floor(mid.z / 16.0f));
+            for (int dx = -1; dx <= 1 && p.alive; ++dx) for (int dz = -1; dz <= 1 && p.alive; ++dz) {
+                const uint32_t h = (uint32_t(cx + dx) * 73856093u ^ uint32_t(cz + dz) * 19349663u) & 4095u;
+                for (int ui = unitGrid.empty() ? -1 : unitGrid[h]; ui >= 0; ui = unitNext[size_t(ui)]) {
+                    GroundUnit& u = units[size_t(ui)];
+                    if (int(u.side) == int(p.side) && p.owner < -9999) continue;   // troops don't shoot through their own
+                    const UnitDef& ud = u.def();
+                    const float c = std::cos(u.heading), sn = std::sin(u.heading);
+                    auto loc = [&](V3 w) { const V3 d = w - u.pos; return V3{d.x * c + d.z * sn, d.y, -d.x * sn + d.z * c}; };
+                    const float hgt = u.state == UnitState::Prone || u.dead ? 0.45f : ud.height;
+                    const float hl = ud.infantry && (u.state == UnitState::Prone || u.dead) ? 0.9f : ud.halfL;
+                    const Box b{{-hl, 0, -ud.halfW}, {hl, hgt, ud.halfW}};
+                    const V3 a0 = loc(p.prev), a1 = loc(p.pos);
+                    float t0, t1;
+                    if (!segBox(a0, a1 - a0, b, t0, t1) || t0 > 1 || t1 < 0) continue;
+                    const V3 at = p.prev + (p.pos - p.prev) * clampf(t0, 0, 1);
+                    if (u.dead && !ud.structure) continue;
+                    if (unitHitByBullet(u, p, at)) { p.alive = false; break; }
+                }
+            }
+            if (!p.alive) continue;
+        }
+        if (p.pos.y < 45 || p.pos.y < gh + 45) {
             ContactQuery c = contact(p.pos);
             if (c.kind == ContactQuery::Water) {
                 p.alive = false;
                 if (rng.chance(0.35f)) spawnFx(FxKind::Splash, {p.pos.x, 0, p.pos.z}, {}, 1.2f, am.caliberMM > 15 ? 2.0f : 1.0f);
                 if (am.heKg > 0.03f) flakBurst({p.pos.x, 0.5f, p.pos.z}, am.heKg, p.owner);
+            } else if (c.kind == ContactQuery::Ground || (c.kind == ContactQuery::Obstacle && c.what && c.what[0] == 'f')) {
+                p.alive = false;
+                const V3 at{p.pos.x, std::max(gh, 0.0f), p.pos.z};
+                if (rng.chance(am.caliberMM > 10 ? 0.6f : 0.25f)) spawnFx(FxKind::Dust, at, {}, 1.4f, am.caliberMM > 15 ? 3.0f : 1.6f);
+                // (a shell that hits the bank of its own gun pit is a dud, not a disaster)
+                const bool ownPit = p.owner <= -10000 && len(units[size_t(-10000 - p.owner)].pos - at) < 30.0f;
+                if (am.heKg > 0.009f && !ownPit) groundBlast(at, am.heKg, p.owner, false);
+                // a heavy round from the air that strikes next to a man: ricochet, stone and coral splinters
+                if (p.owner >= 0 && am.caliberMM >= 7 && !unitGrid.empty()) {
+                    const int cx = int(std::floor(at.x / 16.0f)), cz = int(std::floor(at.z / 16.0f));
+                    const uint32_t h = (uint32_t(cx) * 73856093u ^ uint32_t(cz) * 19349663u) & 4095u;
+                    for (int ui = unitGrid[h]; ui >= 0; ui = unitNext[size_t(ui)]) {
+                        GroundUnit& u = units[size_t(ui)];
+                        if (u.dead || !u.def().infantry || u.side == p.side) continue;
+                        const float d = len(V3{u.pos.x - at.x, 0, u.pos.z - at.z});
+                        const float r = am.caliberMM >= 12 ? 2.2f : 1.4f;
+                        if (d < r && rng.chance((u.state == UnitState::Prone ? 0.12f : 0.3f) * (1.0f - d / r))) unitDestroyed(u, p.owner);
+                    }
+                }
+                // strafing: the AA crews near the strikes take cover
+                if (p.owner >= 0) for (GroundUnit& u : units) if (u.hasAA && !u.dead && len(u.pos - at) < 14.0f) unitAA[size_t(u.aaIndex)].suppressed = std::max(unitAA[size_t(u.aaIndex)].suppressed, 2.5f);
             } else if (c.kind != ContactQuery::None) {
                 p.alive = false; spawnFx(FxKind::HitSpark, p.prev, {}, 0.2f, 0.8f);
+                // which ship: strafing knocks out gun crews; a PT boat's plywood hull and petrol tanks suffer
+                for (Ship& sh : ships) {
+                    const V3 d = p.pos - sh.pos;
+                    if (d.x * d.x + d.z * d.z > sh.length * sh.length * 0.36f) continue;
+                    const V3 l = sh.toLocal(p.pos);
+                    if (p.side == sh.side && p.owner < 0) break;
+                    for (AAMount& m : sh.aa) {
+                        const float r = len(m.local - l);
+                        if (r < 4.0f && rng.chance(am.caliberMM >= 12 ? 0.22f : 0.08f)) m.health -= 0.5f;
+                        if (r < 10.0f) m.suppressed = std::max(m.suppressed, 2.0f);
+                    }
+                    if (sh.hull == HullType::PT && !sh.sinking) {
+                        sh.integrity -= 0.5f * am.mass * am.mv * am.mv / 1.6e6f + am.heKg * 6.0f;
+                        if (rng.chance(0.012f * am.incendiary + am.heKg)) sh.fires.push_back({{l.x, sh.deckY, l.z}, 0.7f});
+                    }
+                    break;
+                }
             }
         }
     }
@@ -415,7 +466,7 @@ void World::bombHit(Ship& s, V3 at, float kg, int owner) {
     spawnFx(FxKind::DeckHit, at, s.velocity(), 2.5f, 22.0f);
     spawnFx(FxKind::Fireball, at + V3{0, 4, 0}, s.velocity() + V3{0, 6, 0}, 3.0f, 14.0f);
     s.bombHits++;
-    s.integrity -= (s.carrier ? 0.085f : 0.35f) * kg / 250.0f;
+    s.integrity -= 0.88f / s.def().bombHits * std::pow(kg / 250.0f, s.hull == HullType::BB ? 1.3f : 1.0f);
     if (s.carrier) {
         s.holes.push_back({l.x, l.z, 4.5f + 1.5f * kg / 250.0f, 0});
         s.fires.push_back({{l.x, s.deckY, l.z}, 0.8f});
@@ -430,7 +481,7 @@ void World::bombHit(Ship& s, V3 at, float kg, int owner) {
         if (len(a.pos - at) < 18.0f) { a.applyBlast(at, 120.0f, 20.0f, owner, time); }
     }
     char buf[160];
-    std::snprintf(buf, sizeof buf, "%s: BOMB HIT %s, frame %d", s.name.c_str(), s.carrier ? "on the flight deck" : "amidships", int(l.x / 1.2f + 110));
+    std::snprintf(buf, sizeof buf, "%s: BOMB HIT %s", s.name.c_str(), s.carrier ? "on the flight deck" : l.x > s.length * 0.2f ? "forward" : l.x < -s.length * 0.2f ? "aft" : "amidships");
     say(buf, s.side == playerSide() ? Msg::Bad : Msg::Good);
     if (s.carrier && !s.deckUsable() && s.id == carrier) say("Flight deck holed aft: cannot recover aircraft until it is patched", Msg::Warn);
 }
@@ -450,13 +501,24 @@ void World::stepBombs(float dt) {
             if ((overDeck && l.y < s.deckY) || island) { b.alive = false; bombHit(s, b.pos, b.kg, b.owner); break; }
         }
         if (!b.alive) continue;
+        const float gh = groundHeight(b.pos.x, b.pos.z);
+        if (gh > 0 && b.pos.y <= gh + 6) {
+            // a direct hit on a building or vehicle, or the ground
+            bool direct = false;
+            for (GroundUnit& u : units) {
+                const UnitDef& ud = u.def();
+                if (ud.infantry || len(V3{u.pos.x - b.pos.x, 0, u.pos.z - b.pos.z}) > ud.halfL + 2 || b.pos.y > u.pos.y + ud.height) continue;
+                direct = true; break;
+            }
+            if (direct || b.pos.y <= gh) { b.alive = false; groundBlast({b.pos.x, std::max(gh, std::min(b.pos.y, gh + 4)), b.pos.z}, b.kg * 0.45f, b.owner, true); continue; }
+        }
         if (b.pos.y <= 0) {
             b.alive = false;
             spawnFx(FxKind::BigSplash, {b.pos.x, 0, b.pos.z}, {}, 4.0f, 18.0f);
             for (Ship& s : ships) {
                 const V3 l = s.toLocal(b.pos);
                 if (std::fabs(l.x) < s.length * 0.55f && std::fabs(l.z) < s.beam * 0.5f + 25) {
-                    s.nearMisses++; s.integrity -= s.carrier ? 0.02f : 0.08f;
+                    s.nearMisses++; s.integrity -= s.hull == HullType::PT ? 0.6f : 0.2f / s.def().bombHits;
                     say(s.name + ": near miss " + (l.z > 0 ? "to starboard" : "to port"), s.side == playerSide() ? Msg::Warn : Msg::Info);
                 }
             }
@@ -467,12 +529,13 @@ void World::stepBombs(float dt) {
 }
 
 // ---------------- torpedoes ----------------
-void World::torpedoHit(Ship& s, V3 at, int owner) {
+void World::torpedoHit(Ship& s, V3 at, int owner, float warhead) {
     (void)owner;
+    const ShipClassDef& d = s.def();
     s.torpedoHits++; stats.torpedoHits++;
-    s.integrity -= s.carrier ? 0.17f : 0.55f;
-    s.flooding += s.carrier ? 0.35f : 1.0f;
-    s.targetSpeed = std::max(s.carrier ? 10 * kKnot : 0.0f, s.targetSpeed - (s.carrier ? 7 : 20) * kKnot);
+    s.integrity -= 0.88f / d.torpHits * warhead;
+    s.flooding += 1.6f / d.torpHits * warhead;
+    s.targetSpeed = std::max(s.carrier ? 10 * kKnot : 0.0f, s.targetSpeed - (s.hull == HullType::BB || s.carrier ? 7.0f : 20.0f) * kKnot * warhead);
     spawnFx(FxKind::TorpedoHit, {at.x, 0, at.z}, s.velocity(), 6.0f, 45.0f);
     for (AAMount& m : s.aa) if (len(m.local - s.toLocal(at)) < 14.0f) m.health = 0;
     const V3 l = s.toLocal(at);
@@ -489,6 +552,8 @@ void World::stepTorpedoes(float dt) {
         if (t.state == Torpedo::Falling) {
             t.vel.y -= kG * dt; t.vel = t.vel * (1 - 0.01f * dt);
             t.pos += t.vel * dt;
+            const float gh = groundHeight(t.pos.x, t.pos.z);
+            if (gh > 0 && t.pos.y <= gh) { t.alive = false; groundBlast({t.pos.x, gh, t.pos.z}, 100.0f, t.owner, true); continue; }
             if (t.pos.y > 0) continue;
             // water entry. The Type 91 Mod 2's wooden tail fins break away on entry; it survives drops up to about
             // 180 kt from 100 m or so. Faster, higher or steeper and it breaks up, dives into the bottom or porpoises.
@@ -516,84 +581,51 @@ void World::stepTorpedoes(float dt) {
         t.pos += t.vel * dt; t.pos.y = -4;
         t.run += t.speed * dt;
         if (t.run > t.maxRun) { t.alive = false; continue; }
+        if (groundHeight(t.pos.x, t.pos.z) > -4.5f) {   // into the reef: it runs into the coral and breaks up or explodes
+            t.alive = false; spawnFx(FxKind::Splash, {t.pos.x, 0, t.pos.z}, {}, 2.0f, 5.0f);
+            if (t.run > t.armRun) spawnFx(FxKind::TorpedoHit, {t.pos.x, 0, t.pos.z}, {}, 4.0f, 25.0f);
+            continue;
+        }
         for (Ship& s : ships) {
             if (s.sinking && s.pos.y < -10) continue;
+            if (s.id == t.ship || s.draft < 2.0f) continue;   // the firer; small craft: it runs under them
             const V3 l = s.toLocal(t.pos);
             const float half = s.length * 0.48f;
             if (l.x < -half || l.x > half) continue;
             const float taper = l.x > half * 0.55f ? 1.0f - (l.x - half * 0.55f) / (half * 0.45f) * 0.85f : l.x < -half * 0.8f ? 0.8f : 1.0f;
             if (std::fabs(l.z) > s.beam * 0.5f * taper || l.y < -s.draft) continue;
             t.alive = false;
-            if (t.run < 200) {   // the arming propeller had not run its turns yet
+            if (t.run < t.armRun) {   // the arming propeller had not run its turns yet
                 if (t.owner == player || s.side == playerSide()) say(s.name + ": a torpedo struck but did not explode", Msg::Info);
-            } else torpedoHit(s, prev, t.owner);
+            } else torpedoHit(s, prev, t.owner, t.warhead);
             break;
         }
     }
     torpedoes.erase(std::remove_if(torpedoes.begin(), torpedoes.end(), [](const Torpedo& t) { return !t.alive; }), torpedoes.end());
 }
 
-// ---------------- ships and their guns ----------------
-void World::stepShips(float dt) {
-    for (Ship& s : ships) {
-        s.phase += dt;
-        s.pitch = 0.35f * kDeg * std::sin(2 * kPi * s.phase / 8.5f);
-        s.roll = 0.6f * kDeg * std::sin(2 * kPi * s.phase / 11.0f + 1.0f) + (s.integrity < 0.6f ? (0.6f - s.integrity) * 0.12f : 0) + std::min(s.flooding, 1.0f) * 9.0f * kDeg;
-        s.heave = 0.25f * std::sin(2 * kPi * s.phase / 7.0f);
-        // comb the torpedo planes: turn the bow toward low, fast-closing attackers, then back onto the base course
-        s.targetHeading = s.baseHeading;
-        float threat = 1e9f;
-        for (auto& ap : aircraft) {
-            const Aircraft& t = *ap;
-            if (t.side == s.side || !t.alive() || t.status != Status::Flying || !(t.def->torpedo && t.bombAboard) || t.pos.y > 400) continue;
-            const float d = len(t.pos - s.pos);
-            if (d < 6000 && d < threat) { threat = d; s.targetHeading = std::atan2(t.pos.z - s.pos.z, t.pos.x - s.pos.x); }
-        }
-        for (const Torpedo& t : torpedoes)
-            if (t.alive && t.state == Torpedo::Running && t.side != s.side && len(t.pos - s.pos) < 2200) {
-                s.targetHeading = t.heading + kPi;   // bows on to the track
-                threat = 0;
-            }
-        if (!s.sinking && s.speed > 2) {
-            const float err = wrapPi(s.targetHeading - s.heading);
-            // the rudder goes over at once, but the swing builds up over tens of seconds (a destroyer is quicker)
-            const float rateCmd = clampf(err * 0.4f, -s.turnRate, s.turnRate);
-            const float lag = s.carrier ? 22.0f : 8.0f;
-            s.yawRate += (rateCmd - s.yawRate) * std::min(1.0f, dt / lag);
-            s.heading = wrapPi(s.heading + s.yawRate * dt);
-            if (threat < 1e8f && s.carrier) s.targetSpeed = std::max(s.targetSpeed, 30 * kKnot);
-        }
-        s.integrity -= s.flooding * 0.00025f * dt;   // progressive flooding the pumps cannot hold
-        s.flooding = std::max(0.0f, s.flooding - dt * 0.0006f);
-        if (s.integrity < 0.5f) s.targetSpeed = std::min(s.targetSpeed, 12 * kKnot);
-        if (s.integrity <= 0.12f && !s.sinking) { s.sinking = true; s.targetSpeed = 0; say(s.name + " is dead in the water and settling", goodFor(s.side == Nation::USN ? Nation::IJN : Nation::USN)); }
-        s.speed = approach(s.speed, s.targetSpeed, 0.08f * dt);
-        s.pos += s.forward() * (s.speed * dt);
-        s.pos.y = s.heave - (s.sinking ? std::min(20.0f, (0.12f - s.integrity) * 40.0f + 2.0f) : 0);
-        for (ShipFire& f : s.fires) f.intensity -= dt * (f.intensity > 0.9f ? -0.002f : 0.006f);   // damage control parties
-        s.fires.erase(std::remove_if(s.fires.begin(), s.fires.end(), [](const ShipFire& f) { return f.intensity <= 0; }), s.fires.end());
-        for (DeckHole& h : s.holes) h.repair = std::min(1.0f, h.repair + dt / 200.0f);   // plating over the hole
-        stepAA(s, dt);
-    }
-}
-
-void World::stepAA(Ship& s, float dt) {
-    struct Spec { int ammo; float rate, range, sigma, life; };
-    // US: radar-directed 5in with VT fuzes, 40mm, 20mm. IJN: 12.7cm with mechanical time fuzes (a burst at the
-    // predicted range, set by hand: big errors), 25mm triples with poor sights and slow training.
-    static const Spec spec[5] = {{A_5IN_VT, 0.25f, 8500, 0.010f, 14.0f}, {A_BOFORS, 2.0f, 3600, 0.011f, 4.5f}, {A_OERLIKON, 7.5f, 1900, 0.013f, 3.0f},
-                                 {A_127_TIME, 0.22f, 8000, 0.024f, 14.0f}, {A_25MM_HE, 3.5f, 2500, 0.030f, 4.0f}};
-    const Quat sr = s.rot();
-    for (AAMount& m : s.aa) {
+// ---------------- AA ----------------
+void World::stepAA(AAMount* mounts, size_t n, V3 pos, Quat sr, V3 pvel, Nation side, int ownerTag, float dt) {
+    struct Spec { int ammo; float rate, range, sigma, life; int fuze; };   // fuze: 0 none (self-destruct), 1 VT, 2 time
+    // US: radar-directed 5in and 90mm with VT fuzes, 40mm, 20mm, .50. IJN: 12.7cm and 8cm with mechanical time fuzes
+    // (a burst at the predicted range, set by hand: big errors), 25mm with poor sights and slow training, 13.2mm,
+    // and the destroyers' low-angle 12.7cm firing barrage.
+    static const Spec spec[10] = {{A_5IN_VT, 0.25f, 8500, 0.010f, 14.0f, 1}, {A_BOFORS, 2.0f, 3600, 0.011f, 4.5f, 0}, {A_OERLIKON, 7.5f, 1900, 0.013f, 3.0f, 0},
+                                  {A_127_TIME, 0.22f, 8000, 0.024f, 14.0f, 2}, {A_25MM_HE, 3.5f, 2500, 0.030f, 4.0f, 0}, {A_50_API, 12.5f, 1500, 0.014f, 3.0f, 0},
+                                  {A_132_TR, 7.5f, 1500, 0.022f, 3.0f, 0}, {A_8CM_TIME, 0.33f, 7000, 0.020f, 12.0f, 2}, {A_127_LA, 0.10f, 6000, 0.040f, 12.0f, 2},
+                                  {A_90_VT, 0.40f, 9000, 0.011f, 14.0f, 1}};
+    for (size_t mi = 0; mi < n; ++mi) {
+        AAMount& m = mounts[mi];
         if (m.health <= 0) continue;
         m.cooldown -= dt;
-        const V3 mp = s.pos + sr.rotate(m.local);
-        const Spec& sp = spec[m.kind];
+        if (m.suppressed > 0) { m.suppressed -= dt; continue; }   // the crew are flat behind the splinter shield
+        const V3 mp = pos + sr.rotate(m.local);
+        const Spec& sp = spec[m.kind < 10 ? m.kind : 0];
         // keep the target while it stays in range, otherwise take the nearest raider
         auto valid = [&](int id) {
             if (id < 0) return false;
             const Aircraft& t = ac(id);
-            if (t.side == s.side || !t.alive() || t.status != Status::Flying || t.pos.y < 8 || doomed(t)) return false;
+            if (t.side == side || !t.alive() || t.status != Status::Flying || t.parked || heightAbove(t.pos) < 8 || doomed(t)) return false;
             const V3 rel = t.pos - mp; const float d = len(rel);
             if (d > sp.range) return false;
             const V3 rl = sr.unrotate(rel);
@@ -612,22 +644,23 @@ void World::stepAA(Ship& s, float dt) {
         const AmmoDef& am = ammoDef(sp.ammo);
         // director solution: lead the target, lift for gravity
         V3 rel = t.pos - mp; float tf = len(rel) / (am.mv * 0.8f);
-        for (int it = 0; it < 3; ++it) { rel = t.pos + (t.vel - s.velocity()) * tf - mp; tf = len(rel) / (am.mv * std::max(0.45f, 1.0f - len(rel) * am.dragK * 0.6f)); }
+        for (int it = 0; it < 3; ++it) { rel = t.pos + (t.vel - pvel) * tf - mp; tf = len(rel) / (am.mv * std::max(0.45f, 1.0f - len(rel) * am.dragK * 0.6f)); }
         V3 aim = rel + V3{0, 0.5f * kG * tf * tf, 0};
         // low targets: the directors lose them in the sea clutter and the guns cannot depress far enough to track smoothly
-        const float low = clampf((150.0f - t.pos.y) / 120.0f, 0, 1);
+        const float low = clampf((150.0f - heightAbove(t.pos)) / 120.0f, 0, 1);
         const float sig = sp.sigma * (1.0f + 2.5f * std::exp(-m.trackTime / 4.0f)) * (1.0f + len(t.vel) / 200.0f) * (1.0f + 1.2f * low);
         V3 dir = norm(norm(aim) + V3{rng.normal(), rng.normal(), rng.normal()} * sig);
-        Projectile p; p.kind = uint8_t(sp.ammo); p.vel = s.velocity() + dir * am.mv; p.pos = p.prev = mp + dir * 3.0f;
-        p.owner = -100 - s.id; p.side = s.side;
-        p.maxAge = m.kind == 0 ? tf + rng.range(0.1f, 0.6f) : m.kind == 3 ? tf * (1.0f + rng.normal() * 0.06f) : sp.life;
-        if (m.kind == 0) {
+        if (ownerTag <= -10000 && dir.y < 0.03f) continue;   // a gun pit cannot fire into the ground round it
+        Projectile p; p.kind = uint8_t(sp.ammo); p.vel = pvel + dir * am.mv; p.pos = p.prev = mp + dir * 3.0f;
+        p.owner = ownerTag; p.side = side;
+        p.maxAge = sp.fuze == 1 ? tf + rng.range(0.1f, 0.6f) : sp.fuze == 2 ? tf * (1.0f + rng.normal() * 0.06f) : sp.life;
+        if (sp.fuze == 1) {
             p.proximity = 21.0f;
             // a VT fuze aimed at a wave-top raider is set off early by the radar echo off the sea
-            if (t.pos.y < 60 && rng.chance(0.6f * (1.0f - t.pos.y / 60.0f) + 0.2f)) p.maxAge = tf * rng.range(0.35f, 0.85f);
+            if (heightAbove(t.pos) < 60 && rng.chance(0.6f * (1.0f - heightAbove(t.pos) / 60.0f) + 0.2f)) p.maxAge = tf * rng.range(0.35f, 0.85f);
         }
         bullets.push_back(p);
-        if (m.kind == 0 || m.kind == 3) spawnFx(FxKind::MuzzleFlash, mp + dir * 4.0f, s.velocity(), 0.15f, 4.0f);
+        if (am.caliberMM >= 75) spawnFx(FxKind::MuzzleFlash, mp + dir * 4.0f, pvel, 0.15f, 4.0f);
     }
 }
 
@@ -682,13 +715,16 @@ void World::handleEvents(Aircraft& a) {
             if (isPlayer) say(e.text, Msg::Bad);
             break;
         case EvKind::Crash: {
-            const bool water = a.pos.y < 5;
+            const bool water = a.pos.y < 5 && groundHeight(a.pos.x, a.pos.z) <= 0;
+            if (!water && a.status == Status::Crashed) {   // on land: the wreck burns where it lies, and kills what it hits
+                for (GroundUnit& u : units) if (!u.dead && len(u.pos - a.pos) < 12.0f) { u.lastAttacker = a.id; u.health -= 0.6f; if (u.health <= 0) unitDestroyed(u, a.id); }
+            }
             // into a ship: burning fuel, and the bomb if it still has one
             for (Ship& sh : ships) {
                 const V3 l = sh.toLocal(a.pos);
                 if (std::fabs(l.x) < sh.length * 0.55f && std::fabs(l.z) < sh.beam && l.y > -2 && l.y < sh.deckY + 25) {
                     say(a.callsign + " crashed into " + sh.name, sh.side == playerSide() ? Msg::Bad : Msg::Good);
-                    bombHit(sh, a.pos, a.bombAboard ? a.def->bombKg + 60 : 60.0f, a.id);
+                    bombHit(sh, a.pos, a.bombAboard ? a.storeKg + 60 : 60.0f, a.id);
                     a.bombAboard = false;
                     break;
                 }
@@ -729,6 +765,15 @@ void World::handleEvents(Aircraft& a) {
     // kill accounting
     if (!killCounted[size_t(a.id)] && doomed(a)) {
         killCounted[size_t(a.id)] = true;
+        if (a.parked) {   // destroyed on the ground
+            stats.groundKills[1 - int(a.side)]++;
+            if (a.lastAttacker >= 0 && a.lastAttacker < int(aircraft.size())) stats.airGround[1 - int(a.side)]++;
+            const bool byPlayer = a.lastAttacker == player && player >= 0;
+            if (byPlayer) stats.playerGround++;
+            if (a.lastAttacker >= 0 && a.lastAttacker < int(aircraft.size()) && ac(a.lastAttacker).side != a.side) ac(a.lastAttacker).kills++;
+            say(std::string(a.side == Nation::USN ? "An American " : "A Japanese ") + typeName(a) + " destroyed on the ground" + (byPlayer ? " (you)" : ""), goodFor(a.side == Nation::USN ? Nation::IJN : Nation::USN));
+            return;
+        }
         stats.losses[int(a.side)]++;
         const bool credited = a.lastAttacker >= 0 && time - a.lastHitTime < 60 && a.lastAttacker < int(aircraft.size());
         if (credited) {
@@ -738,6 +783,9 @@ void World::handleEvents(Aircraft& a) {
             if (a.id == player) say("You've been shot down by a " + std::string(typeName(k)), Msg::Bad);
             else if (a.side != playerSide()) say("Splash one " + std::string(typeName(a)) + "! (" + who + ")", Msg::Good);
             else say(a.callsign + "'s " + typeName(a) + " is going down", Msg::Bad);
+        } else if (a.lastAttacker <= -10000 && time - a.lastHitTime < 60) {
+            if (a.side != playerSide()) say(std::string("Ground fire brings down a ") + typeName(a) + "!", Msg::Good);
+            else say(a.callsign + " shot down by ground fire", Msg::Bad);
         } else if (a.lastAttacker <= -100 && time - a.lastHitTime < 60) {
             const int sid = -100 - a.lastAttacker;
             const bool friendlyFire = sid >= 0 && sid < int(ships.size()) && ships[size_t(sid)].side == a.side;

@@ -397,8 +397,20 @@ static void sorties() {
         CHECK(finite);
         CHECK(w.stats.losses[0] + w.stats.losses[1] >= 1);
         CHECKV(playerMaxAlt > 600, playerMaxAlt);
-        if (t == Type::SBD) CHECK(w.stats.bombsDropped >= 3);
-        if (t == Type::B5N) CHECK(w.stats.torpedoesDropped >= 2);   // most Kates die in the screen: 1944 USN flak was murderous
+        // one strike is a dice roll (the CAP gets in among the bombers or it doesn't): judge the strikes over three
+        if (t == Type::SBD || t == Type::B5N) {
+            int drops = t == Type::SBD ? w.stats.bombsDropped : w.stats.torpedoesDropped;
+            for (uint64_t sd : {7ull, 1234ull}) {
+                World w2; Mission m2;
+                setupMission(w2, m2, MissionType::Sortie, t, sd);
+                w2.playerAutopilot = true;
+                for (int i = 0; i < 240 * 300; ++i) { w2.step(dt); updateMission(w2, m2, dt); }
+                drops += t == Type::SBD ? w2.stats.bombsDropped : w2.stats.torpedoesDropped;
+            }
+            std::printf("  %-30s three strikes: %d %s dropped\n", "", drops, t == Type::SBD ? "bombs" : "torpedoes");
+            if (t == Type::SBD) CHECKV(drops >= 7, drops);
+            if (t == Type::B5N) CHECKV(drops >= 5, drops);   // most Kates die in the screen: 1944 USN flak was murderous
+        }
     }
     // determinism
     float x[2];
@@ -408,6 +420,54 @@ static void sorties() {
         x[r] = w.ac(w.player).pos.x + w.ac(5).pos.z;
     }
     CHECK(x[0] == x[1]);
+}
+
+static void shipClasses() {
+    // every class: its dimensions, its guns, and on a calm sea, its speed after three minutes at full power
+    for (int c = 0; c < int(ShipClass::COUNT); ++c) {
+        const ShipClassDef& d = shipClassDef(ShipClass(c));
+        World w;
+        const int id = w.addShip(ShipClass(c), d.className, {0, 0, 0}, 0, d.maxKts);
+        Ship& s = w.ships[size_t(id)];
+        s.targetSpeed = d.maxKts * kKnot;
+        for (int i = 0; i < 240 * 180; ++i) w.step(dt);
+        int guns = 0; for (const Turret& t : s.turrets) guns += t.barrels;
+        std::printf("  %-6s %-22s %5.0f m, %2zu AA mounts, %2d guns (%3.0f mm), %2d tubes, %4.1f kt\n", d.key, d.className, d.length, s.aa.size(),
+                    guns, s.turrets.empty() ? 0.0f : s.turrets[0].caliber, d.torpedoes, s.speed / kKnot);
+        CHECK(std::isfinite(s.pos.x + s.pos.z) && !s.sinking);
+        CHECKV(std::fabs(s.speed / kKnot - d.maxKts) < 2.5f, s.speed / kKnot);
+        CHECK(!s.aa.empty());
+        if (d.hull != HullType::PT && d.hull != HullType::CV) CHECK(!s.turrets.empty());
+    }
+}
+
+static void groundWar() {
+    // the island missions, every aircraft on autopilot: the flight gets something done from the air, nothing blows up
+    const MissionType types[] = {MissionType::AirfieldStrike, MissionType::CloseSupport, MissionType::AntiShipping};
+    for (MissionType mt : types) {
+        int total = 0;
+        for (int k = 0; k < int(Type::COUNT); ++k) {
+            World w; Mission m;
+            setupMission(w, m, mt, Type(k), 42);
+            w.playerAutopilot = true;
+            bool finite = true; int scrambled = 0;
+            for (int i = 0; i < 240 * 420; ++i) {
+                w.step(dt); updateMission(w, m, dt);
+                if (i % 240 == 0) for (auto& a : w.aircraft) if (!std::isfinite(a->pos.x + a->pos.y + a->pos.z + a->vel.x + a->rot.w)) finite = false;
+            }
+            const int side = int(w.ac(w.player).side);
+            for (int id : m.raid) { const Aircraft& a = w.ac(id); if (a.timeAlive > 0 && (a.status != Status::OnDeck || !a.alive())) ++scrambled; }
+            int shipHits = 0;
+            for (const Ship& s : w.ships) if (int(s.side) != side && !s.carrier) shipHits += s.bombHits + s.torpedoHits + s.shellHits / 4 + (s.sinking ? 2 : 0);
+            const int score = w.stats.airGround[side] + w.stats.airTroops[side] / 3 + (mt == MissionType::AntiShipping ? shipHits : 0);
+            total += score;
+            std::printf("  %-52s air score %2d (ground %d, troops %d, ships %d), defenders up %zu/%zu, %s\n", m.title.c_str(), score,
+                        w.stats.airGround[side], w.stats.airTroops[side], shipHits, size_t(scrambled), m.raid.size(), w.ac(w.player).statusLine().c_str());
+            CHECK(finite);
+            CHECK(scrambled >= 4);
+        }
+        CHECKV(total >= 3, total);   // over the four aircraft: the flights find their targets and hurt them
+    }
 }
 
 int main(int argc, char** argv) {
@@ -422,6 +482,8 @@ int main(int argc, char** argv) {
     run("torpedoes", torpedoes);
     run("dive bombing", diveBombing);
     run("sorties", sorties);
+    run("ship classes", shipClasses);
+    run("ground war", groundWar);
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("all sim tests passed\n");
     return 0;

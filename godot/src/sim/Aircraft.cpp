@@ -27,7 +27,7 @@ void Aircraft::init(const AircraftDef& d, int id_, Nation side_, uint64_t seed) 
     ammo.clear(); gunCooldown.clear(); gunBeltPos.clear();
     for (auto& g : d.guns) { ammo.push_back(g.ammo); gunCooldown.push_back(0); gunBeltPos.push_back(0); }
     for (bool& j : gunsJammed) j = false;
-    bombAboard = d.bombKg > 0; gunnerAmmo = d.parts[P_GUNNER].present ? d.gunnerRounds : 0; gunnerCooldown = 0;
+    bombAboard = d.bombKg > 0; torpedoLoad = d.torpedo; storeKg = d.bombKg; gunnerAmmo = d.parts[P_GUNNER].present ? d.gunnerRounds : 0; gunnerCooldown = 0;
     hydraulics = true; emergencyGearUsed = false;
     cgOffset = {}; omega = {}; marks.clear(); events.clear();
     gearPos = d.fixedGear ? 1.0f : 0.0f; flapPos = 0; hookPos = 0; diveBrakePos = 0;
@@ -39,7 +39,7 @@ void Aircraft::init(const AircraftDef& d, int id_, Nation side_, uint64_t seed) 
 float Aircraft::massNow() const {
     float m = def->emptyMass + (pilot.bailedOut ? 0 : def->pilotMass) + fuelTotal() * 0.72f + eng.oil * 0.9f;
     for (size_t i = 0; i < ammo.size(); ++i) m += float(ammo[i]) * roundMass(def->guns[i]);
-    if (bombAboard) m += def->bombKg;
+    if (bombAboard) m += storeKg;
     for (int p = 0; p < P_COUNT; ++p) if (def->parts[p].present && parts[p].detached) m -= def->parts[p].mass;
     return std::max(m, def->emptyMass * 0.4f);
 }
@@ -426,7 +426,7 @@ void Aircraft::contacts(float dt, const Environment& env, V3& Fw, V3& Mb) {
         const V3 rb = w.p - cgOffset;
         const V3 wp = pos + rot.rotate(rb);
         ContactQuery c = env.contact(wp);
-        if (c.kind != ContactQuery::Deck || c.depth <= 0) continue;
+        if ((c.kind != ContactQuery::Deck && c.kind != ContactQuery::Ground) || c.depth <= 0) continue;
         wheelsOnDeck = true; carrierId = c.carrier;
         const V3 rv = pointVel(rb) - c.surfaceVel;
         const float vn = dot(rv, c.normal);
@@ -444,7 +444,13 @@ void Aircraft::contacts(float dt, const Environment& env, V3& Fw, V3& Mb) {
         V3 fwdT = forward() - c.normal * dot(forward(), c.normal); fwdT = norm(fwdT);
         const V3 latT = norm(cross(c.normal, fwdT));
         const float vf = dot(rv, fwdT), vl = dot(rv, latT);
-        const float muRoll = (ctl.brakes && w.part >= 0) ? 0.5f : 0.025f;
+        const float muRoll = (ctl.brakes && w.part >= 0) ? 0.5f : 0.025f + 0.12f * c.rough;
+        // rough ground at speed: ruts and holes load the gear until it folds
+        if (c.rough > 0.4f && w.part >= 0 && std::fabs(vf) > 18.0f && rng.chance(dt * (c.rough - 0.4f) * std::fabs(vf) * 0.01f)) {
+            parts[w.part].health = 0;
+            event(EvKind::GearCollapse, w.part, w.p, std::string(partName(w.part)) + " collapsed on rough ground");
+            continue;
+        }
         const float limF = m * w.share / std::max(dt, 1e-3f);
         f += fwdT * -clampf(vf * limF * 0.5f, -muRoll * fn, muRoll * fn);
         f += latT * -clampf(vl * limF * 0.5f, -w.latMu * fn, w.latMu * fn);
@@ -467,10 +473,10 @@ void Aircraft::contacts(float dt, const Environment& env, V3& Fw, V3& Mb) {
                 else crash("hit the water", true);
                 return;
             }
-            if (c.kind == ContactQuery::Obstacle) { crash("hit the ship", false); return; }
+            if (c.kind == ContactQuery::Obstacle) { crash(c.what ? c.what : "hit the ship", false); return; }
             // deck: a slow scrape is survivable, a fast one is a crash
             const float sp = len(rv);
-            if (sp > 9.0f && (i <= 3 || i == 7)) { crash(i == 3 ? "propeller strike, nosed over" : "cartwheeled on the deck", false); return; }
+            if (sp > 9.0f && (i <= 3 || i == 7)) { crash(i == 3 ? "propeller strike, nosed over" : c.kind == ContactQuery::Ground ? "cartwheeled across the ground" : "cartwheeled on the deck", false); return; }
             if (i == 3 && eng.running && eng.propDamage < 1) { eng.propDamage = 1; eng.running = false; event(EvKind::Hit, P_PROP, d.hardPoints[i], "propeller strike"); }
             const float k = m * kG / 0.06f;
             const float vn = dot(rv, c.normal);
@@ -512,6 +518,7 @@ void Aircraft::step(float dt, const Environment& envc) {
         wreckTime += dt;
         // a wreck on a deck stays with the ship until the crash crew push it over the side
         ContactQuery c = envc.contact(pos + V3{0, -1.6f, 0});
+        if (c.kind == ContactQuery::Ground) { vel = {}; omega = {}; eng.running = false; eng.thrust = 0; return; }   // on land: the wreck lies where it fell
         if (c.kind == ContactQuery::Deck && wreckTime < 45) { vel = c.surfaceVel; pos += vel * dt; omega = {}; return; }
         if (c.kind == ContactQuery::Deck) { status = Status::Sunk; pos.y = -50; return; }
         // wreck in the sea: settle and sink

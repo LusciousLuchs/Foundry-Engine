@@ -62,7 +62,8 @@ struct SurfaceDef {
 };
 
 enum AmmoKind : uint8_t { A_50_AP, A_50_API, A_50_TR, A_77_BALL, A_77_TR, A_77_INC, A_20_HE, A_20_AP,
-                         A_OERLIKON, A_BOFORS, A_5IN_VT, A_FRAG, A_30_BALL, A_30_AP, A_30_TR, A_25MM_HE, A_127_TIME, A_COUNT };
+                         A_OERLIKON, A_BOFORS, A_5IN_VT, A_FRAG, A_30_BALL, A_30_AP, A_30_TR, A_25MM_HE, A_127_TIME,
+                         A_132_TR, A_8CM_TIME, A_127_LA, A_90_VT, A_75_HE, A_37_HE, A_COUNT };
 struct AmmoDef {
     const char* name; float mass, mv, caliberMM, pen0; float heKg; float incendiary; bool tracer; float dragK;
 };
@@ -187,8 +188,10 @@ enum class Status : uint8_t { Flying, OnDeck, Trapped, Crashed, Ditched, Sunk };
 struct Aircraft;
 // What the aircraft can touch (implemented by the world: ocean + carrier decks).
 struct ContactQuery {
-    enum Kind { None, Water, Deck, Obstacle };
+    enum Kind { None, Water, Deck, Obstacle, Ground };
     Kind kind = None; float depth = 0; V3 normal{0, 1, 0}; V3 surfaceVel{}; int carrier = -1;
+    float rough = 0;              // Ground: 0 a graded runway .. 1 broken ground (rolling drag, gear loads)
+    const char* what = nullptr;   // Obstacle: what was hit ("the ship", "the trees", ...)
 };
 struct Environment {
     V3 wind{};   // world air velocity
@@ -232,6 +235,9 @@ struct Aircraft {
     float apGCmd = 1;         // autopilot / AI rate-limited load-factor demand
     float apThrottleI = 0, apLatI = 0;   // autopilot approach speed and lineup loops
     int homeShip = -1;        // the carrier this aircraft flies from and lands on
+    bool parked = false;
+    bool wreck = false;     // parked and burnt out / blown apart
+    bool torpedoLoad = false; float storeKg = 0;   // what it carries: the type's torpedo, or a bomb (a Kate can carry an 800 kg bomb)      // parked in a revetment on an island airfield: no crew aboard, a ground target
     float wreckTime = 0;
     float timeAlive = 0; int lastAttacker = -1; float lastHitTime = -100; int kills = 0;
     std::vector<HitMark> marks;

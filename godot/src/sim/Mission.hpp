@@ -5,12 +5,14 @@
 
 namespace pac {
 
-enum class MissionType : uint8_t { DeckLaunch, Qualification, Recovery, DamagedRecovery, Sortie, FreeFlight, COUNT };
+enum class MissionType : uint8_t { DeckLaunch, Qualification, Recovery, DamagedRecovery, Sortie, AirfieldStrike, CloseSupport, AntiShipping, FreeFlight, COUNT };
 
 struct MissionInfo { MissionType type; const char* key; const char* title; const char* briefing; };
 const MissionInfo& missionInfo(MissionType t);
 const char* sortieTitle(Type t);
 const char* sortieBriefing(Type t);
+std::string missionTitle(MissionType m, Type t);
+std::string missionBriefing(MissionType m, Type t);
 Type typeFromKey(const char* key, bool* ok = nullptr);   // "f4u", "sbd", "a6m", "b5n"
 const char* typeKey(Type t);
 
@@ -23,6 +25,8 @@ struct Mission {
     std::string result, objectiveText;
     std::vector<int> raid, friends;
     int homeShip = -1, targetShip = -1;
+    int targetIsland = -1, homeIsland = -1;   // the island being attacked / the side's own island
+    int needKills = 0;                       // ground missions: what counts as the job done
 };
 
 void setupMission(World& w, Mission& m, MissionType t, Type playerType, uint64_t seed);

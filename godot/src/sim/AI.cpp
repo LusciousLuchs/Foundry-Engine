@@ -1,3 +1,5 @@
+#include <cstdlib>
+#include <cstdio>
 #include "AI.hpp"
 
 namespace pac {
@@ -31,12 +33,16 @@ void steerTo(Aircraft& a, V3 dir, float maxG, float precision, bool velocityVect
     V3 perp = dir - f * cosOff;
     if (len(perp) < 1e-4f) perp = u;
     const float V = std::max(a.tas, 30.0f);
-    const float turnAcc = std::min(maxG * kG, 2.2f * off * V);
+    // fine tracking (guns on a target): a softer loop near the target, or the nose hunts back and forth across it
+    const float k = precision > 0 && off < 5 * kDeg ? 2.2f - 1.0f * precision : 2.2f;
+    const float turnAcc = std::min(maxG * kG, k * off * V);
     V3 req = norm(perp) * turnAcc + V3{0, kG, 0};
     req -= f * dot(req, f);
     float rollErr = std::atan2(dot(req, r), dot(req, u));
     // near the target: do not roll hard for tiny corrections
-    if (off < 4 * kDeg && std::fabs(rollErr) > 60 * kDeg) rollErr = 0;
+    if (off < 4 * kDeg && std::fabs(rollErr) > 60 * kDeg && std::fabs(rollErr) < 120 * kDeg) rollErr = 0;
+    // a small correction down: push the stick, don't roll inverted to pull it
+    if (off < 25 * kDeg && std::fabs(rollErr) >= 120 * kDeg) rollErr = wrapPi(rollErr + kPi);
     float gCmd = clampf(dot(req, u) / kG, -1.5f, maxG);
     if (std::fabs(rollErr) > 70 * kDeg) gCmd = std::min(gCmd, 1.5f);      // roll first, then pull
     if (a.stallWarning > 0.4f) gCmd = std::min(gCmd, a.gLoad - 0.4f);       // ease off at the buffet
@@ -91,19 +97,25 @@ static void formation(World& w, AIPilot& p, Aircraft& a) {
     holdSpeed(a, l.ias + clampf(along * 0.08f, -15, 25));
 }
 
-// Ground (sea) and ship avoidance overrides everything.
+// Ground (sea, island, tree tops) avoidance overrides everything.
 static bool avoidSea(World& w, Aircraft& a) {
-    (void)w;
+    // the height above what is below, and the highest ground along the next few seconds of flight path
+    const float under = w.surfaceY(a.pos.x, a.pos.z);
+    float ahead = under;
+    const V3 hv{a.vel.x, 0, a.vel.z};
+    for (float t = 2.0f; t <= 10.0f; t += 2.0f) { const V3 q = a.pos + hv * t; ahead = std::max(ahead, w.surfaceY(q.x, q.z) - 6.0f * (t - 2.0f)); }
+    const float agl = a.pos.y - under;
+    const float terrainShort = a.pos.y - ahead;
     // height a pull-out at about 4 g needs from this dive angle and speed (plus a margin for the elevator to bite)
     const float v = std::max(len(a.vel), 1.0f), sinG = clampf(-a.vel.y / v, 0, 1);
     const float pullAlt = sinG > 0 ? v * v / (kG * 3.5f) * (1.0f - std::sqrt(1.0f - sinG * sinG)) * 1.3f + 2.0f * -a.vel.y : 0.0f;
-    const float tti = a.vel.y < -1 ? (a.pos.y - 20) / -a.vel.y : 1e9f;
+    const float tti = a.vel.y < -1 ? (agl - 20) / -a.vel.y : 1e9f;
     // rolled over: the roll back upright comes first, and a split-S from here would need two turn radii of sky
     const float bank = std::fabs(toEuler(a.rot).bank);
     const float rollTime = bank / (70 * kDeg);
-    const bool lowInverted = bank > 100 * kDeg && a.pos.y < 2.0f * v * v / (kG * 4.0f) + 100;
-    if (a.pos.y < 60 || tti < 3.0f + rollTime || a.pos.y < pullAlt + 60 + rollTime * std::max(-a.vel.y, 0.0f) || lowInverted) {
-        V3 d = a.forward(); d.y = std::max(d.y, 0.35f);
+    const bool lowInverted = bank > 100 * kDeg && agl < 2.0f * v * v / (kG * 4.0f) + 100;
+    if (agl < 60 || terrainShort < 70 || tti < 3.0f + rollTime || agl < pullAlt + 60 + rollTime * std::max(-a.vel.y, 0.0f) || lowInverted) {
+        V3 d = a.forward(); d.y = std::max(d.y, terrainShort < 70 ? 0.5f : 0.35f);
         steerTo(a, d, 5.0f);
         a.ctl.throttle = v > 190 ? 0.3f : 1.0f;
         return true;
@@ -208,40 +220,113 @@ static void fighterThink(World& w, AIPilot& p, Aircraft& a, float dt) {
 }
 
 static Ship* attackShip(World& w, AIPilot& p, const Aircraft& a) {
-    if (p.targetShip < 0 || p.targetShip >= int(w.ships.size()) || w.ships[size_t(p.targetShip)].sinking)
+    if (p.targetShip < 0 || p.targetShip >= int(w.ships.size()) || w.ships[size_t(p.targetShip)].sinking) {
         p.targetShip = w.carrierOf(a.side == Nation::USN ? Nation::IJN : Nation::USN);
+        if (p.targetShip < 0) {   // no carrier: the biggest enemy ship within reach
+            float bd = 1e9f;
+            for (const Ship& s : w.ships) {
+                if (s.side == a.side || s.sinking || s.hull == HullType::PT) continue;
+                const float d = len(s.pos - a.pos) / (1.0f + float(int(s.hull)));
+                if (d < bd) { bd = d; p.targetShip = s.id; }
+            }
+        }
+    }
     return p.targetShip >= 0 ? &w.ships[size_t(p.targetShip)] : nullptr;
+}
+
+// What a ground-attack pilot goes for in the target area: strafers take the flak first, then parked aircraft and
+// soft vehicles; bombers the parked aircraft, fuel, flak, hangars, bunkers and tanks. Each pilot picks its own.
+static bool groundTarget(World& w, AIPilot& p, Aircraft& a, bool strafer, V3& pos, V3& vel) {
+    auto valid = [&]() {
+        if (p.gKind == 0) return p.gId >= 0 && p.gId < int(w.units.size()) && !w.units[size_t(p.gId)].dead;
+        if (p.gKind == 1) return p.gId >= 0 && p.gId < int(w.aircraft.size()) && w.ac(p.gId).parked && !w.doomed(w.ac(p.gId));
+        if (p.gKind == 2) return p.gId >= 0 && p.gId < int(w.ships.size()) && !w.ships[size_t(p.gId)].sinking;
+        return false;
+    };
+    if (!valid()) {
+        p.gKind = -1; p.gId = -1;
+        float best = 1e9f;
+        // the flight spreads itself over the target area: a target someone else has taken counts for less
+        auto taken = [&](int kind, int id) {
+            int n = 0;
+            for (const auto& op : w.ai) if (op && op.get() != &p && op->gKind == kind && op->gId == id && w.ac(op->id).side == a.side) ++n;
+            return 1.0f + 1.5f * float(n);
+        };
+        for (const GroundUnit& u : w.units) {
+            if (u.dead || u.side == a.side) continue;
+            const UnitDef& d = u.def();
+            const float dist = len(V3{u.pos.x - p.groundPoint.x, 0, u.pos.z - p.groundPoint.z});
+            if (dist > 2500) continue;
+            float pri;
+            if (strafer) {
+                if (d.armorMm > 13 || (d.structure && u.type != UnitType::FuelDump)) continue;   // bullets won't do it
+                pri = u.hasAA ? 0.3f : d.vehicle ? 0.6f : u.type == UnitType::FuelDump ? 0.5f : 1.4f;
+            } else pri = u.type == UnitType::FuelDump ? 0.4f : u.hasAA ? 0.6f : u.type == UnitType::HangarIJN ? 0.6f : u.type == UnitType::BunkerIJN ? 1.1f :
+                         d.armorMm > 0 ? 0.7f : d.structure ? 0.9f : d.infantry ? 2.5f : 1.0f;
+            const float score = (dist + 200.0f) * pri * (0.6f + 0.8f * a.rng.uniform()) * taken(0, u.id);
+            if (score < best) { best = score; p.gKind = 0; p.gId = u.id; }
+        }
+        for (const auto& op : w.aircraft) {
+            const Aircraft& o = *op;
+            if (!o.parked || o.side == a.side || w.doomed(o)) continue;
+            const float dist = len(V3{o.pos.x - p.groundPoint.x, 0, o.pos.z - p.groundPoint.z});
+            if (dist > 2500) continue;
+            const float score = (dist + 200.0f) * (strafer ? 0.45f : 0.5f) * (0.6f + 0.8f * a.rng.uniform()) * taken(1, o.id);
+            if (score < best) { best = score; p.gKind = 1; p.gId = o.id; }
+        }
+        // strafers at sea: the PT boats (plywood and petrol) first, then the destroyers' open AA mounts
+        if (strafer) for (const Ship& s : w.ships) {
+            if (s.sinking || s.side == a.side || (s.hull != HullType::PT && s.hull != HullType::DD)) continue;
+            const float dist = len(V3{s.pos.x - p.groundPoint.x, 0, s.pos.z - p.groundPoint.z});
+            if (dist > 12000) continue;
+            const float score = (dist * 0.25f + 200.0f) * (s.hull == HullType::PT ? 0.4f : 1.3f) * (0.6f + 0.8f * a.rng.uniform()) * taken(2, s.id);
+            if (score < best) { best = score; p.gKind = 2; p.gId = s.id; }
+        }
+    }
+    if (p.gKind == 2) { const Ship& s = w.ships[size_t(p.gId)]; pos = s.pos + V3{0, 2.0f, 0}; vel = s.velocity(); return true; }
+    if (p.gKind == 0) { const GroundUnit& u = w.units[size_t(p.gId)]; pos = u.pos + V3{0, u.def().height * 0.4f, 0}; vel = V3{std::cos(u.heading), 0, std::sin(u.heading)} * u.speed; return true; }
+    if (p.gKind == 1) { pos = w.ac(p.gId).pos; vel = {}; return true; }
+    pos = p.groundPoint; pos.y = std::max(0.0f, w.groundHeight(pos.x, pos.z)); vel = {};
+    return false;
 }
 
 static void bomberThink(World& w, AIPilot& p, Aircraft& a, float dt) {
     (void)dt;
-    Ship* cvp = attackShip(w, p, a);
-    if (!cvp) { p.state = AIState::Join; return; }
-    Ship& cv = *cvp;
-    const float hd = horizDist(a.pos, cv.pos);
+    V3 tpos, tvel; float ty;
+    Quat trot = Quat{};
+    if (p.groundAttack) {
+        groundTarget(w, p, a, false, tpos, tvel);
+        ty = tpos.y;
+    } else {
+        Ship* cvp = attackShip(w, p, a);
+        if (!cvp) { p.state = AIState::Join; return; }
+        tpos = cvp->pos; tvel = cvp->velocity(); ty = cvp->deckY; trot = cvp->rot();
+    }
+    const float hd = horizDist(a.pos, tpos);
     switch (p.state) {
     case AIState::Cruise:
     case AIState::Approach: {
-        const float elev = std::atan2(a.pos.y - cv.deckY, hd);
+        if (!a.bombAboard) { p.state = AIState::Egress; p.timer = 0; break; }
+        const float elev = std::atan2(a.pos.y - ty, hd);
         if (elev > (62 + 6 * a.rng.uniform()) * kDeg && hd < 4500) { p.state = AIState::Dive; p.timer = 0; break; }
         if (p.leader >= 0 && w.ac(p.leader).controllable() && hd > 9000) { formation(w, p, a); break; }
         p.state = AIState::Approach;
-        V3 tgt = cv.pos + cv.velocity() * 40.0f; tgt.y = p.cruiseAlt;
+        V3 tgt = tpos + tvel * 40.0f; tgt.y = p.cruiseAlt;
         flyTo(a, tgt, 2.0f);
         holdSpeed(a, 150 * kKnot);
         break;
     }
     case AIState::Dive: {
         a.ctl.diveBrakes = true; a.ctl.throttle = 0.25f;
-        const float h = a.pos.y - cv.deckY;
+        const float h = a.pos.y - ty;
         const float tImp = h / std::max(-a.vel.y, 40.0f);
-        V3 target = cv.pos + cv.velocity() * tImp + cv.rot().rotate({p.aimJitter.x * 900, 0, p.aimJitter.z * 300});
-        target.y = cv.deckY;
+        V3 target = tpos + tvel * tImp + trot.rotate({p.aimJitter.x * 900, 0, p.aimJitter.z * 300});
+        target.y = ty;
         const V3 bombAt = a.toWorld(center(a.def->parts[P_BOMB].box));
-        V3 impact = w.predictImpact(bombAt, a.vel, cv.deckY);
+        V3 impact = w.predictImpact(bombAt, a.vel, ty);
         V3 corr = target - impact; corr.y = 0;
         steerTo(a, target + corr * 0.9f - a.pos, 3.0f);
-        if (a.pos.y < 600) { a.ctl.release = true; p.state = AIState::PullOut; }
+        if (a.pos.y - ty < 600) { a.ctl.release = true; p.state = AIState::PullOut; }
         break;
     }
     case AIState::PullOut: {
@@ -254,9 +339,151 @@ static void bomberThink(World& w, AIPilot& p, Aircraft& a, float dt) {
     case AIState::Egress:
     default: {
         p.timer += dt;
-        V3 d = norm(a.pos - cv.pos); d.y = 0; d = norm(d); d.y = 0.05f;   // low and fast, away from the flak
+        V3 d = norm(a.pos - tpos); d.y = 0; d = norm(d); d.y = 0.05f;   // low and fast, away from the flak
         steerTo(a, d, 3.0f); a.ctl.throttle = 1;
         if (p.timer > 40 || hd > 9000) p.state = p.recover ? AIState::Join : AIState::Cruise;
+        break;
+    }
+    }
+}
+
+// Strafing: from 1,500 m or so, a shallow dive on the target, short bursts inside 700 m, pull out low, extend
+// away, climb back and come round again. A few passes, then home.
+// The mean line of the guns in world space: the wing guns are harmonised on the pilot's sight line at their
+// convergence range and lifted for drop, so they point a little above the fuselage datum.
+static V3 gunLine(const Aircraft& a) {
+    const AircraftDef& d = *a.def;
+    V3 sum{};
+    for (const GunDef& g : d.guns) {
+        const float conv = g.convergence > 0 ? g.convergence : 300.0f;
+        V3 dirB = norm(V3{d.eye.x + conv, d.eye.y, 0} - g.pos);
+        const float tf = conv / ammoDef(g.belt[0]).mv;
+        dirB.y += 0.5f * kG * tf * tf / conv;
+        sum += norm(dirB);
+    }
+    return d.guns.empty() ? a.forward() : a.rot.rotate(norm(sum));
+}
+
+static void strafeThink(World& w, AIPilot& p, Aircraft& a, float dt) {
+    V3 tpos, tvel;
+    const bool have = groundTarget(w, p, a, true, tpos, tvel);
+    const float hd = horizDist(a.pos, tpos);
+    const float agl = a.pos.y - std::max(0.0f, w.groundHeight(a.pos.x, a.pos.z));
+    // jumped by fighters: fight only when one is actually on us (close, or behind and pointing at us); otherwise the
+    // job is the target, and the escort and the speed take care of the rest
+    if (p.state != AIState::Dive && p.state != AIState::PullOut) {
+        bool threatened = false;
+        for (const auto& op : w.aircraft) {
+            const Aircraft& o = *op;
+            if (o.side == a.side || o.status != Status::Flying || w.doomed(o) || o.parked) continue;
+            if (o.def->type != Type::F4U && o.def->type != Type::A6M) continue;
+            const V3 rel = a.pos - o.pos; const float r = len(rel);
+            if (r < 600 || (r < 1500 && dot(o.forward(), rel / std::max(r, 1.0f)) > 0.8f)) { threatened = true; break; }
+        }
+        if (threatened) { p.aimValid = false; fighterThink(w, p, a, dt); return; }
+        if (p.state != AIState::Extend && p.state != AIState::Approach) p.state = AIState::Approach;
+    }
+    a.ctl.fire = false; p.aimValid = false;
+    switch (p.state) {
+    case AIState::Dive: {
+        p.timer += dt;
+        // time of flight: the round leaves at muzzle velocity plus the aircraft's own speed, and slows a little
+        const float mv = a.def->guns.empty() ? 850.0f : ammoDef(a.def->guns[0].belt[0]).mv;
+        const float tf = len(tpos - a.pos) / ((mv + len(a.vel)) * 0.93f);
+        V3 aim = tpos + tvel * tf + V3{0, 0.5f * kG * tf * tf, 0} - a.pos;
+        // fly the nose so that the gun line (not the nose) lies on the aim point
+        const V3 gl = gunLine(a);
+        const V3 err = norm(aim) - gl;
+        if (len(err) < 0.06f) p.aimBias = p.aimBias + err * (dt * 3.0f);
+        if (len(p.aimBias) > 0.05f) p.aimBias = norm(p.aimBias) * 0.05f;
+        steerTo(a, norm(aim) + (a.forward() - gl) + p.aimBias, 4.0f, 0.7f);
+        holdSpeed(a, 260 * kKnot);
+        const float off = std::acos(clampf(dot(gl, norm(aim)), -1, 1)) / kDeg;
+        const float range = len(tpos - a.pos);
+        // a long burst, walked onto the target: open fire once the pipper is within a few metres of it
+        const float tol = 1.0f + 1.5f * p.skill;
+        a.ctl.fire = have && range < 1100 && off < tol;
+        p.aimDir = norm(aim); p.aimValid = a.ctl.fire;
+        // the height the pull-out will take: R (1 - cos dive angle), R = v^2 / (g (n - 1)) at about 4 g, plus the trees
+        const float sp = len(a.vel), gam = std::asin(clampf(-a.vel.y / std::max(sp, 1.0f), 0, 1));
+        const float need = sp * sp / (kG * 3.0f) * (1 - std::cos(gam)) * 1.25f + 60.0f;
+        const float steep = std::atan2(a.pos.y - tpos.y, std::max(hd, 1.0f));
+        // and the ground ahead (a ridge between us and the target)
+        float aheadClear = 1e9f;
+        for (float tt = 1; tt <= 4 && sp * tt < range - 150; tt += 1) {
+            const V3 q = a.pos + a.vel * tt; const float sy = std::max(0.0f, w.surfaceY(q.x, q.z));
+            if (sy > tpos.y + 15) aheadClear = std::min(aheadClear, q.y - sy);   // only ground standing up above the target
+        }
+        if (agl < need || aheadClear < need * 0.5f || range < 220 || p.timer > 25 || steep > 50 * kDeg) { p.state = AIState::PullOut; p.timer = 0; ++p.passes; }
+        break;
+    }
+    case AIState::PullOut: {
+        p.timer += dt;
+        V3 d = a.forward(); d.y = 0; d = norm(d); d.y = 0.2f;
+        steerTo(a, d, 5.5f); a.ctl.throttle = 1;
+        if (p.timer > 3) { p.state = AIState::Extend; p.timer = 0; }
+        break;
+    }
+    case AIState::Extend: {
+        p.timer += dt;
+        // out low and fast, jinking, then a climbing turn back
+        V3 d = norm(V3{a.pos.x - tpos.x, 0, a.pos.z - tpos.z});
+        d = norm(d + V3{-d.z, 0, d.x} * std::sin(p.timer * 0.7f) * 0.25f);
+        d.y = agl < 250 ? 0.12f : 0.25f;
+        // over the island: climb over whatever stands ahead (a ridge, the jungle)
+        for (float tt = 2; tt <= 10; tt += 2) {
+            const V3 q = a.pos + norm(V3{d.x, 0, d.z}) * (len(a.vel) * tt);
+            if (w.surfaceY(q.x, q.z) + 120.0f > a.pos.y) { d.y = std::max(d.y, 0.45f); break; }
+        }
+        steerTo(a, d, 4.0f); a.ctl.throttle = 1;
+        if (hd > 3200 || p.timer > 35) { p.state = AIState::Approach; p.timer = 0; }
+        break;
+    }
+    case AIState::Approach:
+    default: {
+        if (p.passes >= 4 || (!have && p.passes > 0)) { p.state = p.recover ? AIState::Join : AIState::Cruise; p.role = Role::Escort; break; }
+        if (p.leader >= 0 && w.ac(p.leader).controllable() && hd > 7000) { formation(w, p, a); break; }
+        const float wantAgl = 1000;
+        V3 tgt = tpos; tgt.y = tpos.y + wantAgl;
+        flyTo(a, tgt, 3.0f); holdSpeed(a, 200 * kKnot);
+        const float elev = std::atan2(a.pos.y - tpos.y, hd);
+        if (hd < 2600 && elev > 18 * kDeg) { p.state = AIState::Dive; p.timer = 0; p.aimBias = {}; }
+        break;
+    }
+    }
+}
+
+// Level bombing (the Kate with an 800 kg bomb from 3,000 m): straight and level over the target, the bombsight's
+// release when the predicted impact reaches it.
+static void levelThink(World& w, AIPilot& p, Aircraft& a, float dt) {
+    V3 tpos, tvel;
+    if (p.groundAttack) groundTarget(w, p, a, false, tpos, tvel);
+    else { Ship* s = attackShip(w, p, a); if (!s) { p.state = AIState::Join; return; } tpos = s->pos; tvel = s->velocity(); tpos.y = s->deckY; }
+    const float hd = horizDist(a.pos, tpos);
+    switch (p.state) {
+    case AIState::Egress: {
+        p.timer += dt;
+        V3 d = norm(V3{a.pos.x - tpos.x, 0, a.pos.z - tpos.z}); d.y = 0.03f;
+        steerTo(a, d, 2.5f); a.ctl.throttle = 1;
+        if (p.timer > 40) p.state = p.recover ? AIState::Join : AIState::Cruise;
+        break;
+    }
+    default: {
+        if (!a.bombAboard) { p.state = AIState::Egress; p.timer = 0; break; }
+        if (p.leader >= 0 && w.ac(p.leader).controllable()) {
+            formation(w, p, a);
+            if (!w.ac(p.leader).bombAboard) a.ctl.release = true;   // drop on the leader, as the IJN bombed
+            break;
+        }
+        const V3 bombAt = a.toWorld(center(a.def->parts[P_BOMB].box));
+        const V3 impact = w.predictImpact(bombAt, a.vel, tpos.y);
+        const V3 thrw{impact.x - a.pos.x, 0, impact.z - a.pos.z};
+        const float tFall = std::sqrt(std::max(0.0f, 2.0f * (a.pos.y - tpos.y) / kG));
+        V3 aim = tpos + tvel * tFall - thrw; aim.y = p.cruiseAlt;
+        flyTo(a, aim, 1.5f); holdSpeed(a, 140 * kKnot);
+        const V3 hv = norm(V3{a.vel.x, 0, a.vel.z});
+        const V3 miss{tpos.x + tvel.x * tFall - impact.x, 0, tpos.z + tvel.z * tFall - impact.z};
+        if (dot(miss, hv) < 0 && std::fabs(dot(miss, V3{-hv.z, 0, hv.x})) < 120 && hd < 6000) { a.ctl.release = true; p.state = AIState::Egress; p.timer = 0; }
         break;
     }
     }
@@ -445,20 +672,29 @@ void aiThink(World& w, AIPilot& p, float dt) {
     Aircraft& a = w.ac(p.id);
     if (a.controllable() && a.status == Status::OnDeck && p.launch && a.timeAlive > p.launchAt && p.state != AIState::Landed && p.state != AIState::Bolter && p.state != AIState::Final) {
         // deck launch: brakes off, full power, half flaps, keep straight down the deck, lift off near 1.25 x approach speed
-        const int sid = a.carrierId >= 0 ? a.carrierId : w.homeCarrier(a);
-        const Ship& cv = w.ships[size_t(sid >= 0 ? sid : 0)];
+        // the deck (or the runway) frame: centreline direction, lateral offset and drift, heading and pitch
+        V3 sf, sp, sv; float shd, spitch;
+        int isl = -1, rwi = -1;
+        if (a.carrierId < 0 && w.isRunway(a.pos.x, a.pos.z, &isl, &rwi)) {
+            const Runway& rw = w.islands[size_t(isl)].runways[size_t(rwi)];
+            sf = norm(V3{rw.b.x - rw.a.x, 0, rw.b.z - rw.a.z}); sp = rw.a; sv = {}; shd = std::atan2(sf.z, sf.x); spitch = 0;
+        } else {
+            const int sid = a.carrierId >= 0 ? a.carrierId : w.homeCarrier(a);
+            const Ship& cv = w.ships[size_t(sid >= 0 ? sid : 0)];
+            sf = cv.forward(); sp = cv.pos; sv = cv.velocity(); shd = cv.heading; spitch = cv.pitch;
+        }
         const Euler e = toEuler(a.rot);
         a.ctl.brakes = false; a.ctl.throttle = 1; a.ctl.wep = a.def->type == Type::SBD || a.def->type == Type::B5N;
         a.ctl.flaps = 0.5f; a.ctl.gearDown = true; a.ctl.hookDown = false; a.ctl.fire = false; a.ctl.cowlOpen = true;
         a.ctl.roll = clampf(-2 * e.bank - 0.5f * a.omega.x, -1, 1);
         // hold the centreline: a heading toward it set by the offset and the sideways drift, then rudder on the heading
-        const V3 sf = cv.forward(), sr{-sf.z, 0, sf.x};
-        const float lz = cv.toLocal(a.pos).z, vz = dot(a.vel - cv.velocity(), sr);
+        const V3 sr{-sf.z, 0, sf.x};
+        const float lz = dot(a.pos - sp, sr), vz = dot(a.vel - sv, sr);
         const float hdgCmd = clampf(-0.02f * lz - 0.06f * vz, -6 * kDeg, 6 * kDeg);
-        a.ctl.yaw = clampf(-10.0f * (wrapPi(e.heading - cv.heading) - hdgCmd) + 1.5f * a.omega.y, -1, 1);
+        a.ctl.yaw = clampf(-10.0f * (wrapPi(e.heading - shd) - hdgCmd) + 1.5f * a.omega.y, -1, 1);
         // tail up in the run, then rotate to a little short of three-point to fly her off
         const float tp = std::atan2(a.def->tailGear.y - a.def->mainGear[0].y, a.def->mainGear[0].x - a.def->tailGear.x);
-        a.ctl.pitch = a.ias > a.approachSpeed() * 0.85f ? clampf(25.0f * (tp - 1.5f * kDeg + cv.pitch - e.pitch) - 0.8f * a.omega.z, -1, 1) : 0.0f;
+        a.ctl.pitch = a.ias > a.approachSpeed() * 0.85f ? clampf(25.0f * (tp - 1.5f * kDeg + spitch - e.pitch) - 0.8f * a.omega.z, -1, 1) : 0.0f;
         p.timer = 0;
         return;
     }
@@ -497,7 +733,7 @@ void aiThink(World& w, AIPilot& p, float dt) {
         return;
     }
     const bool recovering = p.state == AIState::Join || p.state == AIState::Final || p.state == AIState::Bolter || p.state == AIState::Landed;
-    const bool lowWork = (p.role == Role::DiveBomber && p.state == AIState::Dive) || (p.role == Role::TorpedoBomber && (p.state == AIState::TorpedoRun || p.state == AIState::Egress)) ||
+    const bool lowWork = (p.role == Role::DiveBomber && p.state == AIState::Dive) || (p.role == Role::Strafer && (p.state == AIState::Dive || p.state == AIState::PullOut)) || (p.role == Role::TorpedoBomber && (p.state == AIState::TorpedoRun || p.state == AIState::Egress)) ||
                          (recovering && (p.state == AIState::Final || p.state == AIState::Bolter));
     if (!lowWork && avoidSea(w, a)) return;
     // a recovering fighter still fights if jumped
@@ -507,6 +743,8 @@ void aiThink(World& w, AIPilot& p, float dt) {
     case Role::Fighter: case Role::Escort: case Role::Patrol: fighterThink(w, p, a, dt); break;
     case Role::DiveBomber: bomberThink(w, p, a, dt); break;
     case Role::TorpedoBomber: torpedoThink(w, p, a, dt); break;
+    case Role::Strafer: strafeThink(w, p, a, dt); break;
+    case Role::LevelBomber: levelThink(w, p, a, dt); break;
     case Role::Ferry: p.state = AIState::Join; break;
     case Role::Drone: {
         const float weave = std::sin(w.time * 0.15f + float(a.id)) * 0.25f;

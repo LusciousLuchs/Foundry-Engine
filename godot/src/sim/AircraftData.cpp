@@ -38,6 +38,12 @@ const AmmoDef& ammoDef(int k) {
         {".30 M25 tracer",      0.0098f, 840.f, 7.62f, 6.f,  0.f,     0.3f, true,  7.6e-4f},
         {"25mm Type 96 HE-T",   0.2500f, 900.f, 25.f,  4.f,  0.016f,  0.3f, true,  4.6e-4f},
         {"12.7cm Type 89 HE",   23.00f,  720.f, 127.f, 10.f, 1.80f,   0.0f, false, 1.1e-4f},
+        {"13.2mm Type 93 T",    0.0520f, 805.f, 13.2f, 18.f, 0.f,     0.3f, true,  5.2e-4f},
+        {"8cm Type 98 HE",      6.000f,  900.f, 76.f,  8.f,  0.60f,   0.0f, false, 1.6e-4f},
+        {"12.7cm Type 3 HE",    23.00f,  910.f, 127.f, 10.f, 1.80f,   0.0f, false, 1.1e-4f},
+        {"90mm M1 VT",          10.60f,  823.f, 90.f,  10.f, 0.95f,   0.0f, false, 1.3e-4f},
+        {"75mm M48 HE",         6.670f,  463.f, 75.f,  10.f, 0.67f,   0.0f, false, 2.0e-4f},
+        {"37mm Type 94 HE",     0.645f,  600.f, 37.f,  6.f,  0.06f,   0.0f, false, 3.5e-4f},
     };
     return d[k < 0 || k >= A_COUNT ? 0 : k];
 }
