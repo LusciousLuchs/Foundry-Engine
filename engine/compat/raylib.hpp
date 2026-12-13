@@ -250,6 +250,7 @@ void DrawPlane(Vector3 center, Vector2 size, Color c);
 void DrawGrid(int slices, float spacing);
 void DrawMesh(Mesh mesh, Material material, Matrix transform);
 void DrawMeshInstanced(Mesh mesh, Material material, const Matrix* transforms, int instances);
+void DrawMeshInstancedTinted(Mesh mesh, Material material, const Matrix* transforms, const Color* tints, int instances);   // Foundry: a colour per instance
 
 // ---- models (raylib API). LoadModel reads .obj, .gltf and .glb; glTF node transforms are baked into the meshes,
 // one mesh per primitive. Use LoadNodeModel below to keep the node tree. ----

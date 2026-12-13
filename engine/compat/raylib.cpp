@@ -549,6 +549,31 @@ void DrawMeshInstanced(Mesh m, Material mat, const Matrix* transforms, int count
     for (int k = 0; k < count; ++k) DrawMesh(m, mat, transforms[k]);
 }
 
+// Foundry extension: DrawMeshInstanced with a colour per instance (multiplied with the material colour).
+void DrawMeshInstancedTinted(Mesh m, Material mat, const Matrix* transforms, const Color* tints, int count) {
+    if (!transforms || !tints || count <= 0 || !m.vertices || m.vertexCount <= 0) return;
+    const Color base = mat.maps ? mat.maps[MATERIAL_MAP_ALBEDO].color : WHITE;
+    auto mulc = [](Color a, Color b) {
+        return Color{(unsigned char)(a.r * b.r / 255), (unsigned char)(a.g * b.g / 255), (unsigned char)(a.b * b.b / 255), (unsigned char)(a.a * b.a / 255)};
+    };
+    if (mat.shader.id == 0 && gpuLitEligible(m, mat)) {
+        static std::vector<render::Instance> inst;
+        inst.resize(size_t(count));
+        for (int k = 0; k < count; ++k) {
+            Matrix t = transforms[k];
+            if (S().xformActive) t = MatrixMultiply(t, S().transform);
+            inst[size_t(k)] = makeInstance(t, mulc(base, tints[k]));
+        }
+        S().rend.drawLitMesh(int(m.vaoId), inst.data(), uint32_t(count));
+        return;
+    }
+    for (int k = 0; k < count; ++k) {
+        if (mat.maps) mat.maps[MATERIAL_MAP_ALBEDO].color = mulc(base, tints[k]);
+        DrawMesh(m, mat, transforms[k]);
+    }
+    if (mat.maps) mat.maps[MATERIAL_MAP_ALBEDO].color = base;
+}
+
 // ---- mesh generation (unindexed triangle lists with normals) ----
 namespace {
 struct MeshBuilder {

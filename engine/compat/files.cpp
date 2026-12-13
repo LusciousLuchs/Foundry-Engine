@@ -236,11 +236,11 @@ const char* GetFileExtension(const char* fileName) {
 }
 bool FileExists(const char* fileName) {
     std::error_code ec;
-    return fileName && std::filesystem::is_regular_file(std::filesystem::u8path(fileName), ec);
+    return fileName && std::filesystem::is_regular_file(std::filesystem::path(reinterpret_cast<const char8_t*>(fileName)), ec);
 }
 bool DirectoryExists(const char* dirPath) {
     std::error_code ec;
-    return dirPath && std::filesystem::is_directory(std::filesystem::u8path(dirPath), ec);
+    return dirPath && std::filesystem::is_directory(std::filesystem::path(reinterpret_cast<const char8_t*>(dirPath)), ec);
 }
 bool IsFileExtension(const char* fileName, const char* ext) {
     const char* e = fileName ? GetFileExtension(fileName) : nullptr;
