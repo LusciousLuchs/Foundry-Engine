@@ -1,4 +1,5 @@
 #include "scene/Scene.hpp"
+#include "scene/Gltf.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -404,7 +405,7 @@ const ObjMesh* Scene::model(const std::string& file, std::string* error) const {
     auto m = std::make_unique<ObjMesh>();
     std::string e;
     bool absolute = !file.empty() && (file[0] == '/' || file[0] == '\\' || (file.size() > 1 && file[1] == ':'));
-    if (!loadObj(absolute ? file : baseDir_ + file, *m, e)) { if (error) *error = e; return nullptr; }
+    if (!loadMeshFile(absolute ? file : baseDir_ + file, *m, e)) { if (error) *error = e; return nullptr; }
     return (models_[file] = std::move(m)).get();
 }
 
