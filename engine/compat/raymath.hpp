@@ -260,6 +260,48 @@ inline float16 MatrixToFloatV(Matrix m) {
 }
 
 // ---- Quaternion / Unproject ----
+inline Quaternion QuaternionIdentity() { return {0, 0, 0, 1}; }
+inline float QuaternionLength(Quaternion q) { return std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w); }
+inline Quaternion QuaternionNormalize(Quaternion q) {
+    float l = QuaternionLength(q); if (l == 0) return QuaternionIdentity();
+    return {q.x / l, q.y / l, q.z / l, q.w / l};
+}
+inline Quaternion QuaternionInvert(Quaternion q) {
+    float l = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w; if (l == 0) return q;
+    return {-q.x / l, -q.y / l, -q.z / l, q.w / l};
+}
+inline Quaternion QuaternionMultiply(Quaternion a, Quaternion b) {   // a * b: rotate by b, then by a
+    return {a.x * b.w + a.w * b.x + a.y * b.z - a.z * b.y, a.y * b.w + a.w * b.y + a.z * b.x - a.x * b.z,
+            a.z * b.w + a.w * b.z + a.x * b.y - a.y * b.x, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+inline Quaternion QuaternionFromAxisAngle(Vector3 axis, float angle) {
+    Vector3 n = Vector3Normalize(axis); float s = std::sin(angle * 0.5f);
+    return {n.x * s, n.y * s, n.z * s, std::cos(angle * 0.5f)};
+}
+inline Quaternion QuaternionFromEuler(float pitch, float yaw, float roll) {   // radians, about X, Y, Z
+    float x0 = std::cos(pitch * 0.5f), x1 = std::sin(pitch * 0.5f), y0 = std::cos(yaw * 0.5f), y1 = std::sin(yaw * 0.5f),
+          z0 = std::cos(roll * 0.5f), z1 = std::sin(roll * 0.5f);
+    return {x1 * y0 * z0 - x0 * y1 * z1, x0 * y1 * z0 + x1 * y0 * z1, x0 * y0 * z1 - x1 * y1 * z0, x0 * y0 * z0 + x1 * y1 * z1};
+}
+inline Matrix QuaternionToMatrix(Quaternion q) {
+    float a2 = q.x * q.x, b2 = q.y * q.y, c2 = q.z * q.z, ac = q.x * q.z, ab = q.x * q.y, bc = q.y * q.z, ad = q.w * q.x, bd = q.w * q.y, cd = q.w * q.z;
+    Matrix r = MatrixIdentity();
+    r.m0 = 1 - 2 * (b2 + c2); r.m1 = 2 * (ab + cd); r.m2 = 2 * (ac - bd);
+    r.m4 = 2 * (ab - cd); r.m5 = 1 - 2 * (a2 + c2); r.m6 = 2 * (bc + ad);
+    r.m8 = 2 * (ac + bd); r.m9 = 2 * (bc - ad); r.m10 = 1 - 2 * (a2 + b2);
+    return r;
+}
+inline Quaternion QuaternionSlerp(Quaternion a, Quaternion b, float t) {
+    float d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+    if (d < 0) { b = {-b.x, -b.y, -b.z, -b.w}; d = -d; }
+    float wa = 1 - t, wb = t;
+    if (d < 0.9995f) { float th = std::acos(d), s = std::sin(th); wa = std::sin((1 - t) * th) / s; wb = std::sin(t * th) / s; }
+    return QuaternionNormalize({a.x * wa + b.x * wb, a.y * wa + b.y * wb, a.z * wa + b.z * wb, a.w * wa + b.w * wb});
+}
+inline Vector3 Vector3RotateByQuaternion(Vector3 v, Quaternion q) {
+    Matrix m = QuaternionToMatrix(q);
+    return {m.m0 * v.x + m.m4 * v.y + m.m8 * v.z, m.m1 * v.x + m.m5 * v.y + m.m9 * v.z, m.m2 * v.x + m.m6 * v.y + m.m10 * v.z};
+}
 inline Vector4 QuaternionTransform(Vector4 q, Matrix m) {
     return {m.m0 * q.x + m.m4 * q.y + m.m8 * q.z + m.m12 * q.w,
             m.m1 * q.x + m.m5 * q.y + m.m9 * q.z + m.m13 * q.w,

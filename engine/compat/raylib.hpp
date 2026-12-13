@@ -250,6 +250,59 @@ void UpdateMeshBuffer(Mesh mesh, int index, const void* data, int dataSize, int 
 void UnloadMesh(Mesh mesh);
 Material LoadMaterialDefault();
 void UnloadMaterial(Material m);
+
+// ---- models: glTF (.glb/.gltf: node hierarchy, materials, base-colour textures, skins, animation) or .obj ----
+// Each glTF node's mesh is drawn with that node's current world matrix, so jointed figures made of separate parts
+// pose and animate without a skin. Skinned primitives are skinned on the CPU (UpdateModelAnimation, or any pose
+// change) and re-uploaded. Units are the file's: scale with model.transform (e.g. MatrixScale(0.001) for mm files).
+struct BoundingBox { Vector3 min, max; };
+struct Transform { Vector3 translation; Quaternion rotation; Vector3 scale; };
+struct BoneInfo { char name[32]; int parent; };
+struct Model {
+    Matrix transform;
+    int meshCount, materialCount;
+    Mesh* meshes; Material* materials; int* meshMaterial;
+    int boneCount; BoneInfo* bones; Transform* bindPose;   // every glTF node (bindPose in model space)
+    void* internal;                                        // Foundry: hierarchy, pose and skins (freed by UnloadModel)
+};
+struct ModelAnimation {
+    int boneCount, frameCount;                             // frames at 60 per second
+    BoneInfo* bones; Transform** framePoses;               // model-space node transforms per frame
+    char name[32];
+    void* internal;
+};
+Model LoadModel(const char* fileName);
+Model LoadModelFromMesh(Mesh mesh);                        // takes ownership of the mesh
+bool IsModelValid(Model model);
+inline bool IsModelReady(Model model) { return IsModelValid(model); }
+void UnloadModel(Model model);
+BoundingBox GetMeshBoundingBox(Mesh mesh);
+BoundingBox GetModelBoundingBox(Model model);              // current pose, with model.transform
+void DrawModel(Model model, Vector3 position, float scale, Color tint);
+void DrawModelEx(Model model, Vector3 position, Vector3 rotationAxis, float rotationAngle, Vector3 scale, Color tint);
+void DrawBoundingBox(BoundingBox box, Color color);
+bool CheckCollisionBoxes(BoundingBox a, BoundingBox b);
+RayCollision GetRayCollisionBox(Ray ray, BoundingBox box);
+ModelAnimation* LoadModelAnimations(const char* fileName, int* animCount);
+void UpdateModelAnimation(Model model, ModelAnimation anim, int frame);
+inline void UpdateModelAnimationBones(Model model, ModelAnimation anim, int frame) { UpdateModelAnimation(model, anim, frame); }
+void UnloadModelAnimation(ModelAnimation anim);
+void UnloadModelAnimations(ModelAnimation* animations, int animCount);
+bool IsModelAnimationValid(Model model, ModelAnimation anim);
+// Foundry extensions: posing by node, time-based and blended playback.
+int GetModelNodeCount(Model model);
+int FindModelNode(Model model, const char* name);          // exact name, or -1
+const char* GetModelNodeName(Model model, int node);
+int GetModelNodeParent(Model model, int node);
+Transform GetModelNodeLocal(Model model, int node);        // relative to the parent
+void SetModelNodeLocal(Model model, int node, Transform local);
+void SetModelNodeRotation(Model model, int node, Quaternion local);
+Matrix GetModelNodeMatrix(Model model, int node);          // model space, before model.transform (attach props here)
+void ResetModelPose(Model model);                          // back to the file's rest pose
+// Sample at `seconds`; weight < 1 blends from the current pose (layer: ResetModelPose, then several weighted samples).
+void UpdateModelAnimationTime(Model model, ModelAnimation anim, float seconds, float weight = 1.0f, bool loop = true);
+float GetModelAnimationDuration(ModelAnimation anim);
+
 void* MemAlloc(unsigned size);
 void MemFree(void* p);
 

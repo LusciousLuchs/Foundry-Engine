@@ -506,6 +506,27 @@ void DrawMeshInstancedColors(Mesh m, Material mat, const Matrix* ts, const Color
 }
 void DrawMeshInstanced(Mesh m, Material mat, const Matrix* ts, int n) { DrawMeshInstancedColors(m, mat, ts, nullptr, n); }
 
+// Model drawing: an uploaded mesh with its own UVs (glTF), optionally textured. Same culling as DrawMesh.
+void internal::drawMeshUV(const Mesh& m, Matrix t, Color tint, unsigned tex) {
+    State& s = S();
+    if (!m.vaoId || !m.normals || !s.in3D) {
+        MaterialMap map{}; map.color = tint; map.texture.id = tex;
+        Material mat{}; mat.maps = &map;
+        DrawMesh(m, mat, t);
+        return;
+    }
+    if (s.xformActive) t = MatrixMultiply(t, s.transform);
+    float xf[16];
+    toFloats(t, xf);
+    const uint8_t c[4] = {tint.r, tint.g, tint.b, tint.a};
+    const bool cull = s.rend.cullBack();
+    s.rend.setCullBack(false);
+    if (tex) s.rend.setLitTexture(int(tex));
+    s.rend.drawMeshInstanced(int(m.vaoId), xf, c, 1);
+    if (tex) s.rend.setLitTexture(0);
+    s.rend.setCullBack(cull);
+}
+
 // ---- mesh generation (unindexed triangle lists with normals) ----
 namespace {
 struct MeshBuilder {

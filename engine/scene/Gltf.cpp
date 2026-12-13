@@ -1,6 +1,7 @@
 #define CGLTF_IMPLEMENTATION
 #include "../../third_party/cgltf/cgltf.h"
 #include "scene/Gltf.hpp"
+#include "scene/Animation.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -24,6 +25,23 @@ void normalMatrix(const float* m, float* n) {
 }
 
 } // namespace
+
+// Split an affine matrix (no shear) into translation, rotation quaternion (x y z w) and scale.
+void decomposeMatrix(const float* m, float* t, float* q, float* s) {
+    t[0] = m[12]; t[1] = m[13]; t[2] = m[14];
+    for (int c = 0; c < 3; ++c) s[c] = std::sqrt(m[c * 4] * m[c * 4] + m[c * 4 + 1] * m[c * 4 + 1] + m[c * 4 + 2] * m[c * 4 + 2]);
+    const float det = m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
+    if (det < 0) s[0] = -s[0];
+    float R[9];
+    for (int c = 0; c < 3; ++c) for (int r = 0; r < 3; ++r) R[c * 3 + r] = s[c] != 0 ? m[c * 4 + r] / s[c] : 0;
+    // column-major R: element (row r, col c) = R[c*3+r]
+    const float m00 = R[0], m11 = R[4], m22 = R[8], tr = m00 + m11 + m22;
+    if (tr > 0) { float k = std::sqrt(tr + 1) * 2; q[3] = 0.25f * k; q[0] = (R[5] - R[7]) / k; q[1] = (R[6] - R[2]) / k; q[2] = (R[1] - R[3]) / k; }
+    else if (m00 > m11 && m00 > m22) { float k = std::sqrt(1 + m00 - m11 - m22) * 2; q[3] = (R[5] - R[7]) / k; q[0] = 0.25f * k; q[1] = (R[3] + R[1]) / k; q[2] = (R[6] + R[2]) / k; }
+    else if (m11 > m22) { float k = std::sqrt(1 + m11 - m00 - m22) * 2; q[3] = (R[6] - R[2]) / k; q[0] = (R[3] + R[1]) / k; q[1] = 0.25f * k; q[2] = (R[7] + R[5]) / k; }
+    else { float k = std::sqrt(1 + m22 - m00 - m11) * 2; q[3] = (R[1] - R[3]) / k; q[0] = (R[6] + R[2]) / k; q[1] = (R[7] + R[5]) / k; q[2] = 0.25f * k; }
+}
+
 
 size_t GltfModel::triangleCount() const {
     size_t n = 0;
@@ -86,6 +104,25 @@ bool loadGltf(const std::string& path, GltfModel& out, std::string& error) {
                 if (at.type == cgltf_attribute_type_position) vcount = at.data->count;
             }
             if (vcount == 0) continue;
+            for (size_t a = 0; a < pr.attributes_count; ++a) {
+                const cgltf_attribute& at = pr.attributes[a];
+                if (at.index != 0 || at.data->count != vcount) continue;
+                if (at.type == cgltf_attribute_type_joints) {
+                    gp.joints.assign(vcount * 4, 0);
+                    for (size_t v = 0; v < vcount; ++v) {
+                        cgltf_uint j[4] = {0, 0, 0, 0}; cgltf_accessor_read_uint(at.data, v, j, 4);
+                        for (int k = 0; k < 4; ++k) gp.joints[v * 4 + size_t(k)] = uint16_t(j[k]);
+                    }
+                } else if (at.type == cgltf_attribute_type_weights) {
+                    gp.weights.assign(vcount * 4, 0.0f);
+                    for (size_t v = 0; v < vcount; ++v) {
+                        float* w = gp.weights.data() + v * 4; cgltf_accessor_read_float(at.data, v, w, 4);
+                        const float sum = w[0] + w[1] + w[2] + w[3];
+                        if (sum > 0) for (int k = 0; k < 4; ++k) w[k] /= sum; else w[0] = 1;
+                    }
+                }
+            }
+            if (gp.joints.empty() != gp.weights.empty()) { gp.joints.clear(); gp.weights.clear(); }
             if (pr.indices) { gp.indices.resize(pr.indices->count); for (size_t k = 0; k < pr.indices->count; ++k) gp.indices[k] = uint32_t(cgltf_accessor_read_index(pr.indices, k)); }
             else { gp.indices.resize(vcount); for (size_t k = 0; k < vcount; ++k) gp.indices[k] = uint32_t(k); }
             gp.lo[0] = gp.lo[1] = gp.lo[2] = 1e30f; gp.hi[0] = gp.hi[1] = gp.hi[2] = -1e30f;
@@ -101,13 +138,77 @@ bool loadGltf(const std::string& path, GltfModel& out, std::string& error) {
         if (n.name) gn.name = n.name;
         gn.mesh = n.mesh ? int(n.mesh - data->meshes) : -1;
         gn.parent = n.parent ? int(n.parent - data->nodes) : -1;
+        gn.skin = n.skin ? int(n.skin - data->skins) : -1;
         cgltf_node_transform_local(&n, gn.local);
+        if (n.has_matrix) decomposeMatrix(gn.local, gn.t, gn.r, gn.s);
+        else {
+            if (n.has_translation) std::copy(n.translation, n.translation + 3, gn.t);
+            if (n.has_rotation) std::copy(n.rotation, n.rotation + 4, gn.r);
+            if (n.has_scale) std::copy(n.scale, n.scale + 3, gn.s);
+        }
         cgltf_node_transform_world(&n, gn.world);
         for (size_t c = 0; c < n.children_count; ++c) gn.children.push_back(int(n.children[c] - data->nodes));
     }
     const cgltf_scene* sc = data->scene ? data->scene : (data->scenes_count ? &data->scenes[0] : nullptr);
     if (sc) for (size_t i = 0; i < sc->nodes_count; ++i) out.roots.push_back(int(sc->nodes[i] - data->nodes));
     else for (size_t i = 0; i < out.nodes.size(); ++i) if (out.nodes[i].parent < 0) out.roots.push_back(int(i));
+    // parents before children
+    out.order.reserve(out.nodes.size());
+    {
+        std::vector<int> stack;
+        for (size_t i = 0; i < out.nodes.size(); ++i) if (out.nodes[i].parent < 0) stack.push_back(int(i));
+        std::reverse(stack.begin(), stack.end());
+        while (!stack.empty()) {
+            int n = stack.back(); stack.pop_back(); out.order.push_back(n);
+            const auto& ch = out.nodes[size_t(n)].children;
+            for (auto it = ch.rbegin(); it != ch.rend(); ++it) stack.push_back(*it);
+        }
+    }
+    for (size_t i = 0; i < data->skins_count; ++i) {
+        const cgltf_skin& sk = data->skins[i];
+        GltfSkin gs; if (sk.name) gs.name = sk.name;
+        gs.inverseBind.assign(sk.joints_count * 16, 0.0f);
+        for (size_t j = 0; j < sk.joints_count; ++j) {
+            gs.joints.push_back(int(sk.joints[j] - data->nodes));
+            float* m = gs.inverseBind.data() + j * 16;
+            if (sk.inverse_bind_matrices) cgltf_accessor_read_float(sk.inverse_bind_matrices, j, m, 16);
+            else m[0] = m[5] = m[10] = m[15] = 1;
+        }
+        out.skins.push_back(std::move(gs));
+    }
+    for (size_t i = 0; i < data->animations_count; ++i) {
+        const cgltf_animation& an = data->animations[i];
+        GltfAnimation ga; if (an.name) ga.name = an.name; else ga.name = "animation" + std::to_string(i);
+        for (size_t k = 0; k < an.samplers_count; ++k) {
+            const cgltf_animation_sampler& sp = an.samplers[k];
+            GltfAnimSampler gs;
+            gs.interp = sp.interpolation == cgltf_interpolation_type_step ? GltfAnimSampler::Step
+                      : sp.interpolation == cgltf_interpolation_type_cubic_spline ? GltfAnimSampler::CubicSpline : GltfAnimSampler::Linear;
+            gs.times.resize(sp.input->count);
+            for (size_t t = 0; t < sp.input->count; ++t) cgltf_accessor_read_float(sp.input, t, &gs.times[t], 1);
+            gs.comps = int(cgltf_num_components(sp.output->type));
+            if (gs.comps < 3 || gs.comps > 4) gs.comps = 0;   // morph weights: not supported
+            if (gs.comps) {
+                gs.values.resize(sp.output->count * size_t(gs.comps));
+                for (size_t t = 0; t < sp.output->count; ++t) cgltf_accessor_read_float(sp.output, t, &gs.values[t * size_t(gs.comps)], size_t(gs.comps));
+            }
+            if (!gs.times.empty()) ga.duration = std::max(ga.duration, gs.times.back());
+            ga.samplers.push_back(std::move(gs));
+        }
+        for (size_t k = 0; k < an.channels_count; ++k) {
+            const cgltf_animation_channel& ch = an.channels[k];
+            if (!ch.target_node || !ch.sampler) continue;
+            GltfAnimChannel gc; gc.node = int(ch.target_node - data->nodes); gc.sampler = int(ch.sampler - an.samplers);
+            if (ch.target_path == cgltf_animation_path_type_translation) gc.path = GltfAnimChannel::Translation;
+            else if (ch.target_path == cgltf_animation_path_type_rotation) gc.path = GltfAnimChannel::Rotation;
+            else if (ch.target_path == cgltf_animation_path_type_scale) gc.path = GltfAnimChannel::Scale;
+            else continue;
+            const GltfAnimSampler& gs = ga.samplers[size_t(gc.sampler)];
+            if (gs.comps != (gc.path == GltfAnimChannel::Rotation ? 4 : 3)) continue;
+            ga.channels.push_back(gc);
+        }
+        out.animations.push_back(std::move(ga));
+    }
     // bounds of every instance
     bool any = false;
     out.lo[0] = out.lo[1] = out.lo[2] = 1e30f; out.hi[0] = out.hi[1] = out.hi[2] = -1e30f;
