@@ -7,6 +7,7 @@
 #include "render/Renderer.hpp"
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <cmath>
 
 #include "compat_test_data.inc"
@@ -83,6 +84,12 @@ int main() {
     }
     CHECK(std::strcmp(GetFileExtension("a/b/gun.OBJ"), ".OBJ") == 0 && GetFileExtension("noext") == nullptr);
     CHECK(IsFileExtension("x.PNG", ".png") && IsFileExtension("x.jpg", ".png;.jpg") && !IsFileExtension("x.jpgx", ".jpg"));
+    {   // the executable's folder, and file / folder tests on it
+        const std::string dir = GetApplicationDirectory();
+        CHECK(!dir.empty() && (dir.back() == '\\' || dir.back() == '/'));
+        CHECK(DirectoryExists(dir.c_str()) && !FileExists(dir.c_str()) && !DirectoryExists((dir + "no-such-folder").c_str()));
+        CHECK(FileExists((dir + "compat_tests.exe").c_str()) && !FileExists((dir + "no-such-file.txt").c_str()));
+    }
     CHECK(std::strcmp(GetFileName("C:\\dir\\sub\\f.txt"), "f.txt") == 0 && std::strcmp(GetFileNameWithoutExt("/a/b/f.tar.gz"), "f.tar") == 0);
     {   // PNG decode (stb_image), resize, checker, DEFLATE
         Image png = LoadImageFromMemory(".png", kPng, int(sizeof kPng));

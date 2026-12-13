@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <vector>
 
@@ -232,6 +233,14 @@ const char* GetFileExtension(const char* fileName) {
     if (!fileName) return nullptr;
     const char* dot = std::strrchr(fileName, '.');
     return (!dot || dot == fileName) ? nullptr : dot;
+}
+bool FileExists(const char* fileName) {
+    std::error_code ec;
+    return fileName && std::filesystem::is_regular_file(std::filesystem::u8path(fileName), ec);
+}
+bool DirectoryExists(const char* dirPath) {
+    std::error_code ec;
+    return dirPath && std::filesystem::is_directory(std::filesystem::u8path(dirPath), ec);
 }
 bool IsFileExtension(const char* fileName, const char* ext) {
     const char* e = fileName ? GetFileExtension(fileName) : nullptr;

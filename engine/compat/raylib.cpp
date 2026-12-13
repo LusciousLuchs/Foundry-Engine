@@ -359,6 +359,10 @@ void DrawTriangle3D(Vector3 a, Vector3 b, Vector3 c, Color col) {
     S().rend.tri(V3(a, n, col), V3(b, n, col), V3(c, n, col));
 }
 
+void DrawTriangle3DUnlit(Vector3 a, Vector3 b, Vector3 c, Color ca, Color cb, Color cc) {
+    S().rend.tri(V3(a, {}, ca), V3(b, {}, cb), V3(c, {}, cc));   // zero normal: the lit shader outputs the colour as is
+}
+
 static void quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n, Color col) {
     auto& r = S().rend;
     r.tri(V3(a, n, col), V3(b, n, col), V3(c, n, col));
@@ -994,3 +998,12 @@ bool AddPointLight(Vector3 p, float range, Color c, float k) {
 }
 
 } // namespace foundry::compat
+
+// C linkage, declared with the file helpers in raylib.hpp
+extern "C" const char* GetApplicationDirectory() {
+    static char dir[1024];
+    DWORD n = GetModuleFileNameA(nullptr, dir, sizeof dir - 1);
+    dir[n] = 0;
+    while (n > 0 && dir[n - 1] != '\\' && dir[n - 1] != '/') dir[--n] = 0;   // keep the trailing separator, like raylib
+    return dir;
+}

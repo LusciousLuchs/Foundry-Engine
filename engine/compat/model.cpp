@@ -278,6 +278,7 @@ struct NodeModel {
     scene::GltfModel gltf;              // nodes and animations (vertex arrays are released after upload)
     std::vector<Mat4> local;            // current local transforms
     std::vector<char> visible;
+    std::vector<Color> tint;            // per node, multiplies the material colour (not inherited)
     struct Mat { float color[4]; int texture; bool cull, blend; };
     struct Part { int node, mesh, material; };   // mesh: renderer id
     std::vector<Mat> mats;
@@ -366,11 +367,13 @@ Matrix GetNodeRestTransform(const NodeModel* m, int n) { return validNode(m, n) 
 Matrix GetNodeTransform(const NodeModel* m, int n) { return validNode(m, n) ? toMatrix(m->local[size_t(n)]) : MatrixIdentity(); }
 void SetNodeTransform(NodeModel* m, int n, Matrix local) { if (validNode(m, n)) m->local[size_t(n)] = toMat4(local); }
 void SetNodeVisible(NodeModel* m, int n, bool v) { if (validNode(m, n)) m->visible[size_t(n)] = v; }
+void SetNodeTint(NodeModel* m, int n, Color c) { if (validNode(m, n)) m->tint[size_t(n)] = c; }
 void ResetNodeTransforms(NodeModel* m) {
     if (!m) return;
     m->local.resize(m->gltf.nodes.size());
     for (size_t i = 0; i < m->local.size(); ++i) m->local[i] = m->gltf.localMatrix(int(i));
     m->visible.assign(m->gltf.nodes.size(), 1);
+    m->tint.assign(m->gltf.nodes.size(), WHITE);
 }
 Matrix GetNodeWorldTransform(const NodeModel* m, int n, Matrix t) {
     if (!validNode(m, n)) return t;
@@ -408,8 +411,9 @@ void DrawNodeModelInstanced(const NodeModel* m, const Matrix* transforms, int co
     for (const NodeModel::Part& p : m->parts) {
         if (!shown[size_t(p.node)]) continue;
         const NodeModel::Mat& mat = m->mats[size_t(p.material)];
-        const float tf[4] = {mat.color[0] * tint.r / 255.0f, mat.color[1] * tint.g / 255.0f, mat.color[2] * tint.b / 255.0f,
-                             mat.color[3] * tint.a / 255.0f};
+        const Color nt = m->tint[size_t(p.node)];
+        const float tf[4] = {mat.color[0] * tint.r / 255.0f * nt.r / 255.0f, mat.color[1] * tint.g / 255.0f * nt.g / 255.0f,
+                             mat.color[2] * tint.b / 255.0f * nt.b / 255.0f, mat.color[3] * tint.a / 255.0f * nt.a / 255.0f};
         inst.resize(size_t(count));
         for (int i = 0; i < count; ++i) inst[size_t(i)] = instance(scene::mul(base[size_t(i)], world[size_t(p.node)]), tf);
         internal::renderer().drawLitMesh(p.mesh, inst.data(), uint32_t(count), mat.texture, mat.cull);

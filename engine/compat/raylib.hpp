@@ -239,6 +239,8 @@ void ClearDepthBuffer();
 void EndMode3D();
 void DrawLine3D(Vector3 a, Vector3 b, Color c);
 void DrawTriangle3D(Vector3 a, Vector3 b, Vector3 c, Color col);
+// Foundry extension: per-vertex colours and no lighting or fog (smoke, spray, wakes: raylib never lights 3D draws).
+void DrawTriangle3DUnlit(Vector3 a, Vector3 b, Vector3 c, Color ca, Color cb, Color cc);
 void DrawCube(Vector3 pos, float w, float h, float l, Color c);
 void DrawCubeV(Vector3 pos, Vector3 size, Color c);
 void DrawCubeWires(Vector3 pos, float w, float h, float l, Color c);
@@ -276,8 +278,9 @@ int GetNodeParent(const NodeModel* model, int node);           // -1 for a root
 Matrix GetNodeRestTransform(const NodeModel* model, int node);  // local transform as authored
 Matrix GetNodeTransform(const NodeModel* model, int node);      // current local transform
 void SetNodeTransform(NodeModel* model, int node, Matrix local);   // e.g. MatrixMultiply(MatrixRotateX(a), rest)
-void ResetNodeTransforms(NodeModel* model);                     // back to the rest pose, all nodes visible
+void ResetNodeTransforms(NodeModel* model);                     // back to the rest pose, all nodes visible and untinted
 void SetNodeVisible(NodeModel* model, int node, bool visible);  // a hidden node hides its children too
+void SetNodeTint(NodeModel* model, int node, Color tint);       // multiplies that node's colours (not its children's)
 Matrix GetNodeWorldTransform(const NodeModel* model, int node, Matrix modelTransform);
 BoundingBox GetNodeModelBoundingBox(const NodeModel* model);   // rest pose, model space
 int GetNodeModelAnimationCount(const NodeModel* model);
@@ -467,6 +470,9 @@ bool AddPointLight(Vector3 position, float range, Color color, float intensity);
 extern "C" {   // file-name helpers with C linkage (raylib's rcore; also used by raudio.c)
 const char* GetFileExtension(const char* fileName);          // includes the dot; nullptr when there is none
 bool IsFileExtension(const char* fileName, const char* ext); // case-insensitive; ext may be ".a;.b"
+bool FileExists(const char* fileName);
+bool DirectoryExists(const char* dirPath);
+const char* GetApplicationDirectory();                       // the executable's folder, with a trailing separator
 const char* GetFileName(const char* filePath);
 const char* GetFileNameWithoutExt(const char* filePath);
 unsigned char* DecompressData(const unsigned char* compData, int compDataSize, int* dataSize);   // DEFLATE (raylib: C linkage)
