@@ -6,6 +6,8 @@
 #include "rhi/vulkan/shaders/shadow.vert.spv.h"
 #include "rhi/vulkan/shaders/sprite.vert.spv.h"
 #include "rhi/vulkan/shaders/sprite.frag.spv.h"
+#include "rhi/vulkan/shaders/lit_inst.vert.spv.h"
+#include "rhi/vulkan/shaders/shadow_inst.vert.spv.h"
 #include "compat/raymath.hpp"
 #include <cmath>
 #include <cstdio>
@@ -17,7 +19,8 @@ using namespace rhi::vk;
 #include "render/PortedShaders.inc"
 
 static constexpr uint32_t kShadowRes = 2048;
-static constexpr VkDeviceSize kVertBytes = 40u << 20, kUboBytes = 8u << 20;
+static constexpr VkDeviceSize kVertBytes = 40u << 20, kUboBytes = 8u << 20, kInstBytes = 16u << 20;
+static constexpr uint32_t kInstStride = 68;   // mat4 + RGBA8
 static constexpr uint32_t kDynRange = 4096;        // largest uniform block a custom shader may use
 static constexpr uint32_t kMaxTextures = 2048;
 
@@ -70,6 +73,7 @@ bool Renderer::init(platform::Window& win) {
     const Fns& f = ctx_.fn();
     VkDevice dev = ctx_.device();
     maxVerts_ = uint32_t(kVertBytes / sizeof(Vertex));
+    maxInst_ = uint32_t(kInstBytes / kInstStride);
     uboSize_ = uint32_t(kUboBytes);
 
     // descriptor layouts / pools
@@ -109,7 +113,8 @@ bool Renderer::init(platform::Window& win) {
     for (auto& r : res_) {
         if (!ctx_.createBuffer(kVertBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, r.verts) ||
             !ctx_.createBuffer(kUboBytes + kDynRange, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, r.ubo) ||
-            !ctx_.createBuffer(sizeof(LightsUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, r.lights)) return false;
+            !ctx_.createBuffer(sizeof(LightsUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, r.lights) ||
+            !ctx_.createBuffer(kInstBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, r.inst)) return false;
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool = lightPool_; ai.descriptorSetCount = 1; ai.pSetLayouts = &lightLayout_;
         if (f.vkAllocateDescriptorSets(dev, &ai, &r.lightSet) != VK_SUCCESS) return false;
@@ -146,6 +151,8 @@ bool Renderer::createPipelineLayouts() {
     mods_[4] = makeModule(ctx_, shadow_vert_spv, sizeof shadow_vert_spv);
     mods_[5] = makeModule(ctx_, sprite_vert_spv, sizeof sprite_vert_spv);
     mods_[6] = makeModule(ctx_, sprite_frag_spv, sizeof sprite_frag_spv);
+    mods_[7] = makeModule(ctx_, lit_inst_vert_spv, sizeof lit_inst_vert_spv);
+    mods_[8] = makeModule(ctx_, shadow_inst_vert_spv, sizeof shadow_inst_vert_spv);
 
     VkPushConstantRange litPc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80};
     VkPipelineLayoutCreateInfo l{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -169,14 +176,14 @@ bool Renderer::createPipelineLayouts() {
     l4.pushConstantRangeCount = 1; l4.pPushConstantRanges = &shPc;
     if (f.vkCreatePipelineLayout(dev, &l4, nullptr, &shadowLayout_) != VK_SUCCESS) return false;
 
-    // depth-only pipeline for the sun shadow map
-    VkPipeline p = nullptr;
-    {
-        VkPipelineShaderStageCreateInfo st{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, mods_[4], "main", nullptr};
-        VkVertexInputBindingDescription bd{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-        VkVertexInputAttributeDescription at{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0};
+    // depth-only pipelines for the sun shadow map (plain and instanced)
+    auto makeShadow = [&](VkShaderModule mod, bool inst, VkPipeline& p) -> bool {
+        VkPipelineShaderStageCreateInfo st{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, mod, "main", nullptr};
+        VkVertexInputBindingDescription bd[2] = {{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX}, {1, kInstStride, VK_VERTEX_INPUT_RATE_INSTANCE}};
+        VkVertexInputAttributeDescription at[5] = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
+            {4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16}, {6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32}, {7, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48}};
         VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-        vin.vertexBindingDescriptionCount = 1; vin.pVertexBindingDescriptions = &bd; vin.vertexAttributeDescriptionCount = 1; vin.pVertexAttributeDescriptions = &at;
+        vin.vertexBindingDescriptionCount = inst ? 2 : 1; vin.pVertexBindingDescriptions = bd; vin.vertexAttributeDescriptionCount = inst ? 5 : 1; vin.pVertexAttributeDescriptions = at;
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
@@ -198,16 +205,16 @@ bool Renderer::createPipelineLayouts() {
         gp.pNext = &ri; gp.stageCount = 1; gp.pStages = &st; gp.pVertexInputState = &vin; gp.pInputAssemblyState = &ia;
         gp.pViewportState = &vp; gp.pRasterizationState = &rs; gp.pMultisampleState = &ms; gp.pDepthStencilState = &ds;
         gp.pColorBlendState = &cb; gp.pDynamicState = &dsy; gp.layout = shadowLayout_;
-        if (f.vkCreateGraphicsPipelines(dev, nullptr, 1, &gp, nullptr, &p) != VK_SUCCESS) return false;
-    }
-    shadowPipe_ = p;
+        return f.vkCreateGraphicsPipelines(dev, nullptr, 1, &gp, nullptr, &p) == VK_SUCCESS;
+    };
+    if (!makeShadow(mods_[4], false, shadowPipe_) || !makeShadow(mods_[8], true, shadowInstPipe_)) return false;
     return true;
 }
 
 // ------------------------------------------------------------------------------------- pipelines
 VkPipeline Renderer::getPipeline(const Cmd& c) {
     uint64_t key = uint64_t(c.kind) | uint64_t(c.topo) << 2 | uint64_t(c.st.blend) << 3 | uint64_t(c.st.depthTest) << 5 |
-                   uint64_t(c.st.depthWrite) << 6 | uint64_t(c.st.cullBack && c.kind == kCustom) << 7 | uint64_t(c.pass != 0) << 40 | uint64_t(c.pass == 0 && ctx_.samples() > 1) << 41 | uint64_t(uint32_t(c.shader)) << 8;
+                   uint64_t(c.st.depthWrite) << 6 | uint64_t(c.st.cullBack && (c.kind == kCustom || c.kind == kInst)) << 7 | uint64_t(c.pass != 0) << 40 | uint64_t(c.pass == 0 && ctx_.samples() > 1) << 41 | uint64_t(uint32_t(c.shader)) << 8;
     auto it = pipes_.find(key);
     if (it != pipes_.end()) return it->second;
     VkPipeline p = buildPipeline(c);
@@ -219,6 +226,7 @@ VkPipeline Renderer::buildPipeline(const Cmd& c) {
     const Fns& f = ctx_.fn();
     VkShaderModule vs, fs; VkPipelineLayout layout;
     if (c.kind == kLit) { vs = mods_[0]; fs = mods_[1]; layout = litLayout_; }
+    else if (c.kind == kInst) { vs = mods_[7]; fs = mods_[1]; layout = litLayout_; }
     else if (c.kind == kUi) { vs = mods_[2]; fs = mods_[3]; layout = uiLayout_; }
     else if (c.kind == kSprite) { vs = mods_[5]; fs = mods_[6]; layout = spriteLayout_; }
     else { const Shader& s = shaders_[size_t(c.shader - 1)]; vs = s.vs; fs = s.fs; layout = customLayout_; }
@@ -226,20 +234,23 @@ VkPipeline Renderer::buildPipeline(const Cmd& c) {
     VkPipelineShaderStageCreateInfo st[2]{};
     st[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
     st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
-    VkVertexInputBindingDescription bd{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-    VkVertexInputAttributeDescription at[4] = {
+    VkVertexInputBindingDescription bd[2] = {{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX}, {1, kInstStride, VK_VERTEX_INPUT_RATE_INSTANCE}};
+    VkVertexInputAttributeDescription at[9] = {
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32_SFLOAT, 12},
-        {2, 0, VK_FORMAT_R32G32B32_SFLOAT, 20}, {3, 0, VK_FORMAT_R8G8B8A8_UNORM, 32}};
+        {2, 0, VK_FORMAT_R32G32B32_SFLOAT, 20}, {3, 0, VK_FORMAT_R8G8B8A8_UNORM, 32},
+        {4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
+        {6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32}, {7, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48}, {8, 1, VK_FORMAT_R8G8B8A8_UNORM, 64}};
+    const bool inst = c.kind == kInst;
     VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    vin.vertexBindingDescriptionCount = 1; vin.pVertexBindingDescriptions = &bd;
-    vin.vertexAttributeDescriptionCount = 4; vin.pVertexAttributeDescriptions = at;
+    vin.vertexBindingDescriptionCount = inst ? 2 : 1; vin.pVertexBindingDescriptions = bd;
+    vin.vertexAttributeDescriptionCount = inst ? 9 : 4; vin.pVertexAttributeDescriptions = at;
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = c.topo == Topo::Lines ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     vp.viewportCount = 1; vp.scissorCount = 1;
     VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     rs.polygonMode = VK_POLYGON_MODE_FILL; rs.lineWidth = 1.0f;
-    rs.cullMode = (c.kind == kCustom && c.st.cullBack) ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+    rs.cullMode = ((c.kind == kCustom || c.kind == kInst) && c.st.cullBack) ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
     // The y flip in clipFix keeps on-screen orientation (raylib's CCW front faces stay CCW). Render-target passes
     // skip the flip, so the same triangles look clockwise in framebuffer space.
     rs.frontFace = c.pass ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
@@ -291,10 +302,11 @@ void Renderer::shutdown() {
     for (auto& m : meshes_) for (auto& b : m.buf) ctx_.destroyBuffer(b);
     for (auto& d : dead_) { for (auto& b : d) ctx_.destroyBuffer(b); d.clear(); }
     meshes_.clear();
-    for (auto& r : res_) { ctx_.destroyBuffer(r.verts); ctx_.destroyBuffer(r.ubo); ctx_.destroyBuffer(r.lights); }
+    for (auto& r : res_) { ctx_.destroyBuffer(r.verts); ctx_.destroyBuffer(r.ubo); ctx_.destroyBuffer(r.lights); ctx_.destroyBuffer(r.inst); }
     for (auto& kv : pipes_) if (kv.second) f.vkDestroyPipeline(dev, kv.second, nullptr);
     pipes_.clear();
     if (shadowPipe_) f.vkDestroyPipeline(dev, shadowPipe_, nullptr);
+    if (shadowInstPipe_) f.vkDestroyPipeline(dev, shadowInstPipe_, nullptr);
     for (VkPipelineLayout l : {litLayout_, uiLayout_, customLayout_, shadowLayout_, spriteLayout_}) if (l) f.vkDestroyPipelineLayout(dev, l, nullptr);
     for (auto m : mods_) if (m) f.vkDestroyShaderModule(dev, m, nullptr);
     for (auto& s : shaders_) { if (s.vs) f.vkDestroyShaderModule(dev, s.vs, nullptr); if (s.fs) f.vkDestroyShaderModule(dev, s.fs, nullptr); }
@@ -306,7 +318,7 @@ void Renderer::shutdown() {
     for (VkDescriptorPool p : {lightPool_, dynPool_, texPool_}) if (p) f.vkDestroyDescriptorPool(dev, p, nullptr);
     for (VkDescriptorSetLayout l : {lightLayout_, dynLayout_, texLayout_}) if (l) f.vkDestroyDescriptorSetLayout(dev, l, nullptr);
     shaders_.clear(); textures_.clear();
-    litLayout_ = uiLayout_ = customLayout_ = shadowLayout_ = spriteLayout_ = nullptr; shadowPipe_ = nullptr; shadowSampler_ = nullptr;
+    litLayout_ = uiLayout_ = customLayout_ = shadowLayout_ = spriteLayout_ = nullptr; shadowPipe_ = nullptr; shadowInstPipe_ = nullptr; shadowSampler_ = nullptr;
     lightPool_ = dynPool_ = texPool_ = nullptr; lightLayout_ = dynLayout_ = texLayout_ = nullptr;
     for (auto& m : mods_) m = nullptr;
     ctx_.shutdown();
@@ -493,7 +505,7 @@ bool Renderer::beginFrame(float r, float g, float b, float a) {
     passes_.assign(1, Pass{});
     curPass_ = 0;
     setClear(r, g, b, a);
-    nVerts_ = 0; uboUsed_ = 0; nPoint_ = 0; lights_.counts[0] = 0;
+    nVerts_ = 0; nInst_ = 0; uboUsed_ = 0; nPoint_ = 0; lights_.counts[0] = 0;
     cmds_.clear(); segs_.clear(); curSeg_ = -1; overlay_ = false; inFrame_ = true;
     st_ = State{};
     return true;
@@ -541,7 +553,7 @@ Renderer::State Renderer::drawState() const {
 }
 
 bool Renderer::sameBatch(const Cmd& a, const Cmd& b) const {
-    return a.kind == b.kind && a.kind != kCustom && a.texture == b.texture && a.topo == b.topo && a.segment == b.segment && a.overlay == b.overlay && a.pass == b.pass &&
+    return a.kind == b.kind && a.kind != kCustom && a.kind != kInst && a.texture == b.texture && a.topo == b.topo && a.segment == b.segment && a.overlay == b.overlay && a.pass == b.pass &&
            a.st.vpOn == b.st.vpOn && (!a.st.vpOn || !std::memcmp(a.st.vp, b.st.vp, sizeof a.st.vp)) &&
            a.st.depthTest == b.st.depthTest && a.st.depthWrite == b.st.depthWrite && a.st.blend == b.st.blend &&
            a.st.scissorOn == b.st.scissorOn && (!a.st.scissorOn || (!std::memcmp(a.st.sc, b.st.sc, sizeof a.st.sc))) &&
@@ -580,6 +592,26 @@ void Renderer::tri(const Vertex& a, const Vertex& b, const Vertex& c) {
     cmd.segment = curSeg_; cmd.first = nVerts_; cmd.count = 3; cmd.pass = uint8_t(curPass_);
     cmd.texture = litTex_;
     nVerts_ += 3; pushCmd(cmd);
+}
+
+void Renderer::drawMeshInstanced(int mesh, const float* models, const uint8_t* colors, uint32_t count) {
+    if (!inFrame_ || curSeg_ < 0 || count == 0 || mesh <= 0 || size_t(mesh) > meshes_.size() || !meshes_[size_t(mesh - 1)].used) return;
+    GpuMesh& m = meshes_[size_t(mesh - 1)];
+    if (m.dynamic && m.dirty[slot_]) {
+        std::memcpy(m.buf[slot_].mapped, m.cpu.data(), m.cpu.size() * sizeof(Vertex));
+        m.dirty[slot_] = false;
+    }
+    if (nInst_ + count > maxInst_) { dropped_ += (nInst_ + count - maxInst_) * m.count; count = maxInst_ - nInst_; if (!count) return; }
+    uint8_t* dst = static_cast<uint8_t*>(res_[slot_].inst.mapped) + size_t(nInst_) * kInstStride;
+    static const uint8_t white[4] = {255, 255, 255, 255};
+    for (uint32_t i = 0; i < count; ++i, dst += kInstStride) {
+        std::memcpy(dst, models + size_t(i) * 16, 64);
+        std::memcpy(dst + 64, colors ? colors + size_t(i) * 4 : white, 4);
+    }
+    Cmd c{}; c.kind = kInst; c.topo = Topo::Triangles; c.st = drawState(); c.overlay = overlay_;
+    c.segment = curSeg_; c.mesh = mesh; c.first = nInst_; c.count = count; c.pass = uint8_t(curPass_); c.texture = litTex_;
+    nInst_ += count;
+    cmds_.push_back(c);
 }
 
 void Renderer::line(const Vertex& a, const Vertex& b) {
@@ -844,6 +876,18 @@ void Renderer::endFrame() {
                 if (c2.pass == 0 && c2.kind == kLit && c2.topo == Topo::Triangles && c2.st.depthTest && c2.st.depthWrite && !c2.overlay)
                     f.vkCmdDraw(cmd, c2.count, 1, c2.first, 0);
         }
+        if (shadowOn_ && nInst_) {
+            f.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowInstPipe_);
+            f.vkCmdPushConstants(cmd, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, 64, m.v);
+            for (const Cmd& c2 : cmds_)
+                if (c2.pass == 0 && c2.kind == kInst && c2.st.depthTest && c2.st.depthWrite && !c2.overlay) {
+                    const GpuMesh& gm = meshes_[size_t(c2.mesh - 1)];
+                    VkBuffer bufs[2] = {gm.dynamic ? gm.buf[slot_].buffer : gm.buf[0].buffer, R.inst.buffer};
+                    VkDeviceSize offs[2] = {0, VkDeviceSize(c2.first) * kInstStride};
+                    f.vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
+                    f.vkCmdDraw(cmd, gm.count, c2.count, 0, 0);
+                }
+        }
         f.vkCmdEndRendering(cmd);
         ctx_.imageBarrier(cmd, shadow_.image, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
                           VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
@@ -887,8 +931,8 @@ void Renderer::endFrame() {
             VkPipeline p = getPipeline(c);
             if (!p) continue;
             if (p != bound) { f.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p); bound = p; lastKind = Kind(255); lastSeg = -2; lastTex = -1; }
-            if (c.kind == kLit) {
-                if (lastKind != kLit) f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 0, 1, &R.lightSet, 0, nullptr);
+            if (c.kind == kLit || c.kind == kInst) {
+                if (lastKind != kLit && lastKind != kInst) f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 0, 1, &R.lightSet, 0, nullptr);
                 if (c.texture != lastTex) {
                     f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 1, 1, &textures_[size_t(c.texture - 1)].set, 0, nullptr);
                     lastTex = c.texture;
@@ -913,6 +957,15 @@ void Renderer::endFrame() {
                 }
             }
             lastKind = c.kind;
+            if (c.kind == kInst) {
+                const GpuMesh& gm = meshes_[size_t(c.mesh - 1)];
+                VkBuffer bufs[2] = {gm.dynamic ? gm.buf[slot_].buffer : gm.buf[0].buffer, R.inst.buffer};
+                VkDeviceSize offs[2] = {0, VkDeviceSize(c.first) * kInstStride};
+                f.vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
+                curVb = bufs[0];
+                f.vkCmdDraw(cmd, gm.count, c.count, 0, 0);
+                continue;
+            }
             VkBuffer wantVb = R.verts.buffer;
             if (c.mesh) { const GpuMesh& gm = meshes_[size_t(c.mesh - 1)]; wantVb = gm.dynamic ? gm.buf[slot_].buffer : gm.buf[0].buffer; }
             if (wantVb != curVb) { f.vkCmdBindVertexBuffers(cmd, 0, 1, &wantVb, &zero); curVb = wantVb; }
@@ -959,7 +1012,7 @@ void Renderer::endFrame() {
     drawPass(0, frame_.extent.width, frame_.extent.height);
     f.vkCmdEndRendering(cmd);
 
-    stats_ = {uint32_t(cmds_.size()), nVerts_, uint32_t(passes_.size())};
+    stats_ = {uint32_t(cmds_.size()), nVerts_, uint32_t(passes_.size()), nInst_};
     bool shot = !shotPath_.empty();
     if (shot) ctx_.requestCapture();
     ctx_.endFrame(frame_);

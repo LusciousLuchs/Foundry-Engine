@@ -473,6 +473,33 @@ void DrawMesh(Mesh m, Material mat, Matrix t) {
     if (litTex) S().rend.setLitTexture(0);
 }
 
+void DrawMeshInstancedColors(Mesh m, Material mat, const Matrix* ts, const Color* cols, int n) {
+    if (!m.vertices || m.vertexCount <= 0 || !ts || n <= 0) return;
+    if (m.vaoId == 0 || mat.shader.id != 0) {   // not on the GPU (or a custom shader): one DrawMesh per instance
+        for (int i = 0; i < n; ++i) {
+            Material mi = mat;
+            MaterialMap map{};
+            if (cols && mat.maps) { map = mat.maps[MATERIAL_MAP_ALBEDO]; map.color = cols[i]; mi.maps = &map; }   // only the albedo map is read
+            DrawMesh(m, mi, ts[i]);
+        }
+        return;
+    }
+    State& s = S();
+    const Color tint = mat.maps ? mat.maps[MATERIAL_MAP_ALBEDO].color : WHITE;
+    static std::vector<float> xf;
+    static std::vector<uint8_t> cc;
+    xf.resize(size_t(n) * 16); cc.resize(size_t(n) * 4);
+    for (int i = 0; i < n; ++i) {
+        Matrix t = s.xformActive ? MatrixMultiply(ts[i], s.transform) : ts[i];
+        toFloats(t, &xf[size_t(i) * 16]);
+        Color c = cols ? cols[i] : WHITE;
+        cc[size_t(i) * 4 + 0] = uint8_t(c.r * tint.r / 255); cc[size_t(i) * 4 + 1] = uint8_t(c.g * tint.g / 255);
+        cc[size_t(i) * 4 + 2] = uint8_t(c.b * tint.b / 255); cc[size_t(i) * 4 + 3] = uint8_t(c.a * tint.a / 255);
+    }
+    s.rend.drawMeshInstanced(int(m.vaoId), xf.data(), cc.data(), uint32_t(n));
+}
+void DrawMeshInstanced(Mesh m, Material mat, const Matrix* ts, int n) { DrawMeshInstancedColors(m, mat, ts, nullptr, n); }
+
 // ---- mesh generation (unindexed triangle lists with normals) ----
 namespace {
 struct MeshBuilder {
@@ -904,7 +931,7 @@ void EndBlendMode() { S().rend.setBlend(render::Blend::Alpha); }
 void BeginScissorMode(int x, int y, int w, int h) { S().rend.setScissor(true, x, y, w, h); }
 void EndScissorMode() { S().rend.setScissor(false, 0, 0, 0, 0); }
 
-RenderStats GetRenderStats() { auto st = S().rend.lastFrameStats(); return {st.commands, st.vertices, st.passes}; }
+RenderStats GetRenderStats() { auto st = S().rend.lastFrameStats(); return {st.commands, st.vertices, st.passes, st.instances}; }
 
 // ================= lighting extensions =================
 void SetSunLight(Vector3 d, Color c, float k) { S().rend.setSun(d.x, d.y, d.z, c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, k); }

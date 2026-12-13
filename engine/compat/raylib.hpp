@@ -227,6 +227,11 @@ void DrawSphereWires(Vector3 center, float radius, int rings, int slices, Color 
 void DrawPlane(Vector3 center, Vector2 size, Color c);
 void DrawGrid(int slices, float spacing);
 void DrawMesh(Mesh mesh, Material material, Matrix transform);
+// One GPU draw for many copies of an uploaded mesh (built-in lit shading + sun shadows). A mesh without a GPU copy
+// (UploadMesh not called) or a material with a custom shader falls back to one DrawMesh per instance.
+// The material's albedo colour tints every instance; DrawMeshInstancedColors adds a per-instance colour.
+void DrawMeshInstanced(Mesh mesh, Material material, const Matrix* transforms, int instances);
+void DrawMeshInstancedColors(Mesh mesh, Material material, const Matrix* transforms, const Color* colors, int instances);
 
 Mesh GenMeshPlane(float width, float length, int resX, int resZ);
 Mesh GenMeshCube(float width, float height, float length);
@@ -391,7 +396,7 @@ void DrawCircleLinesV(Vector2 center, float radius, Color c);
 void DrawTriangle(Vector2 a, Vector2 b, Vector2 c, Color col);
 
 // ---- Foundry diagnostics ----
-struct RenderStats { unsigned commands, vertices, passes; };   // GPU commands / vertices submitted by the last completed frame
+struct RenderStats { unsigned commands, vertices, passes, instances; };   // submitted by the last completed frame
 RenderStats GetRenderStats();
 
 // ---- Foundry lighting extensions (no raylib equivalent) ----
