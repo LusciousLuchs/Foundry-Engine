@@ -4,7 +4,9 @@
   tools/shaders.py extract <game-src-dir>   copy the game's embedded GLSL 330 shaders to shaders/gunsmith/
   tools/shaders.py strings                  write examples/gunsmith_shader_strings.hpp (demo/test helper)
   tools/shaders.py build                    translate shaders/*/*.glsl -> Vulkan GLSL 450, compile to SPIR-V
-                                            (glslangValidator), write engine/render/PortedShaders.inc
+                                            (glslangValidator), cross-compile to HLSL 5.0 (spirv-cross), write
+                                            engine/render/PortedShaders.inc with SPIR-V (Vulkan), the original
+                                            GLSL 330 (OpenGL) and HLSL (Direct3D 11/12) for each shader
 
 The generated table is keyed by a hash of the ORIGINAL source strings, so the game's own
 LoadShaderFromMemory(vs, fs) call finds its precompiled equivalent with no code change.
@@ -146,6 +148,18 @@ def compile_spv(src, stage, tmp):
     data = open(o, "rb").read()
     return struct.unpack("<%dI" % (len(data) // 4), data)
 
+def to_hlsl(spv_words, tmp):
+    p = os.path.join(tmp, "x.spv")
+    open(p, "wb").write(struct.pack("<%dI" % len(spv_words), *spv_words))
+    r = subprocess.run(["spirv-cross", "--hlsl", "--shader-model", "50", p], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"spirv-cross failed:\n{r.stderr}")
+    return r.stdout
+
+def c_raw(text):
+    if ")FSHADER\"" in text: raise SystemExit("shader text contains the raw-string delimiter")
+    return 'R"FSHADER(' + text + ')FSHADER"'
+
 def build():
     entries = []
     base = os.path.join(ROOT, "shaders")
@@ -166,11 +180,15 @@ def build():
             vspv, fspv = compile_spv(tvs, "vert", tmp), compile_spv(tfs, "frag", tmp)
             for label, arr in (("vs", vspv), ("fs", fspv)):
                 out.append(f"static const uint32_t k_{name}_{label}[] = {{" + ",".join(hex(x) for x in arr) + "};\n")
+            out.append(f"static const char* const k_{name}_glsl_vs = {c_raw(vs if vs is not None else DEFAULT_VS)};\n")
+            out.append(f"static const char* const k_{name}_glsl_fs = {c_raw(fs)};\n")
+            out.append(f"static const char* const k_{name}_hlsl_vs = {c_raw(to_hlsl(vspv, tmp))};\n")
+            out.append(f"static const char* const k_{name}_hlsl_fs = {c_raw(to_hlsl(fspv, tmp))};\n")
             out.append(f"static const ShaderUniformInfo k_{name}_uniforms[] = {{\n" + "".join(
                 f'    {{"{n}", {e}, {c}, {o}}},\n' for n, e, c, o in table) + "};\n")
             hv = fnv1a((vs or "").encode()); hf = fnv1a(fs.encode())
             reg.append(f'    {{"{name}", 0x{hv:x}ull, 0x{hf:x}ull, k_{name}_vs, sizeof k_{name}_vs, k_{name}_fs, sizeof k_{name}_fs, '
-                       f'k_{name}_uniforms, {len(table)}, {size}}},\n')
+                       f'k_{name}_uniforms, {len(table)}, {size}, k_{name}_glsl_vs, k_{name}_glsl_fs, k_{name}_hlsl_vs, k_{name}_hlsl_fs}},\n')
             print(f"{name}: block {size} bytes, {len(table)} uniforms")
     out.append("static const PortedShader kPortedShaders[] = {\n" + "".join(reg) + "};\n")
     open(os.path.join(ROOT, "engine/render/PortedShaders.inc"), "w").write("".join(out))

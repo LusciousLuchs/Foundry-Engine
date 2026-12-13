@@ -3,3 +3,4 @@ build/
 compile_commands.json
 build-win/
 *.blend1
+__pycache__/
