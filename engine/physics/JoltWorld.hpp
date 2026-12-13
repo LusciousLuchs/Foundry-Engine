@@ -8,6 +8,8 @@
 //   * constraints: fixed, point, hinge (limits + motor), slider (limits + motor), distance (min/max, spring)
 //   * queries: raycasts that report which compound child was hit, sphere overlaps
 //   * characters: capsule CharacterVirtual (slopes, stairs, moving platforms, pushes bodies)
+//   * vehicles: wheeled (suspension, engine, gearbox, differentials, anti-roll bars) on any dynamic body
+//   * fluids and air: buoyancy + drag below a water plane, lift/drag surfaces for wings, rudders and sails
 //   * contact + sensor events collected per step; whole-world state save/restore (rollback, replays, join state)
 //
 // Jolt is multithreaded: step() runs on an internal pool (Config::threads). Everything here must be called from one
@@ -25,6 +27,7 @@ using ShapeId = uint32_t;        // 0 = none
 using BodyId = uint32_t;         // 0xffffffff = none (Jolt body index + sequence)
 using ConstraintId = uint32_t;   // 0 = none
 using CharacterId = uint32_t;    // 0 = none
+using VehicleId = uint32_t;      // 0 = none
 constexpr BodyId kNoBody = 0xffffffffu;
 
 enum class Motion : uint8_t { Static, Kinematic, Dynamic };
@@ -72,6 +75,37 @@ struct CharacterDesc {
     float mass = 70.0f, maxPushForce = 300.0f;
     uint8_t layer = 1;
     uint64_t userData = 0;
+};
+
+struct WheelDesc {
+    V3 position;                           // suspension attachment point in body space; the wheel hangs below it
+    float radius = 0.35f, width = 0.2f;
+    float suspensionMin = 0.05f, suspensionMax = 0.35f;   // wheel centre travel below the attachment point (m)
+    float suspensionFrequency = 1.5f, suspensionDamping = 0.5f;   // spring (Hz, damping ratio)
+    float maxSteerAngle = 0;               // radians; 0 = does not steer
+    float maxBrakeTorque = 1500, maxHandBrakeTorque = 0;   // N m
+    bool driven = true;                    // the engine turns it (paired into axles by position)
+};
+
+struct VehicleDesc {
+    std::vector<WheelDesc> wheels;
+    V3 up{0, 1, 0}, forward{0, 0, 1};      // in body space
+    float engineTorque = 500, minRpm = 1000, maxRpm = 6000;   // N m, engine speed range
+    std::vector<float> gearRatios;         // forward gears; empty = 5-speed default
+    float differentialRatio = 3.42f;
+    float maxPitchRollDeg = 60;            // the vehicle is kept from rolling further than this
+    float antiRollStiffness = 1000;        // N m / rad per axle (0 = no anti-roll bars)
+};
+
+// A lift/drag surface (wing, tail, fin, sail, keel). Flat-plate model: lift grows linearly with the angle of attack
+// up to the stall angle, then drops; drag = cd0 + pressure drag.
+struct AeroSurface {
+    V3 position;                           // centre of pressure, body space
+    V3 normal{0, 1, 0};                    // lift side, body space
+    float area = 1;                        // m^2
+    float liftSlope = 5.0f;                // per radian (a real wing is 2 pi times its efficiency)
+    float stallDeg = 15;
+    float cd0 = 0.03f;
 };
 
 class JoltWorld {
@@ -188,6 +222,30 @@ public:
     V3 characterVelocity(CharacterId c) const;
     bool characterGrounded(CharacterId c) const;
     BodyId characterGround(CharacterId c) const;   // the body it stands on (kNoBody if none)
+
+    // ---- vehicles (the body must be dynamic; wheels collide with every layer the body collides with) ----
+    VehicleId addVehicle(BodyId body, const VehicleDesc& desc);
+    void removeVehicle(VehicleId v);
+    // forward -1..1 (negative = reverse), right -1..1 steering, brake and handBrake 0..1. Keep calling every step.
+    void setVehicleInput(VehicleId v, float forward, float right, float brake, float handBrake);
+    float vehicleEngineRpm(VehicleId v) const;
+    int vehicleGear(VehicleId v) const;                    // > 0 forward, < 0 reverse, 0 neutral
+    bool wheelContact(VehicleId v, int wheel) const;
+    BodyId wheelContactBody(VehicleId v, int wheel) const;
+    float wheelSuspensionLength(VehicleId v, int wheel) const;
+    // World transform of a wheel for drawing: the rendered model's Y axis is the axle (like a Y-up cylinder mesh).
+    void wheelTransform(VehicleId v, int wheel, DV3& position, Quat& rotation) const;
+    size_t vehicleCount() const;
+
+    // ---- fluids and air (call every step, before step(), with the same dt; forces/impulses last one step) ----
+    // Buoyancy and drag for the part of the body below the plane through surfacePoint (surfaceNormal points out of the
+    // water). buoyancy: 1 = neutral, 2 = floats half submerged when the body is uniform, < 1 sinks. Drags are per
+    // second (Jolt's model; 0.5 / 0.05 are good starts). Returns true if any part is submerged. Needs a shape with
+    // volume (convex shapes and compounds of them, not triangle meshes).
+    bool applyBuoyancy(BodyId id, DV3 surfacePoint, V3 surfaceNormal, float buoyancy, float linearDrag, float angularDrag,
+                       V3 fluidVelocity, float dt);
+    // Lift and drag on each surface from the body's motion through air (or water: density 1000) moving at `wind`.
+    void applyAero(BodyId id, const AeroSurface* surfaces, int count, float density = 1.225f, V3 wind = {0, 0, 0});
 
     // ---- state (determinism: same binary + same inputs = same results) ----
     std::vector<uint8_t> saveState() const;

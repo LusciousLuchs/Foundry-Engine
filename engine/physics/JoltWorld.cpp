@@ -36,6 +36,9 @@
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
+#include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
+#include <Jolt/Physics/Vehicle/VehicleConstraint.h>
+#include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
 
 #include <algorithm>
 #include <map>
@@ -110,6 +113,12 @@ struct JoltWorld::Impl : public JPH::ContactListener {
     size_t liveConstraints = 0;
     struct Char { std::unique_ptr<JPH::CharacterVirtual> c; CharacterDesc desc; };
     std::vector<Char> chars;                           // CharacterId - 1
+    struct Veh { JPH::Ref<JPH::VehicleConstraint> c; JPH::Ref<JPH::VehicleCollisionTester> tester; BodyId body = 0xffffffffu; };
+    std::vector<Veh> vehicles;                         // VehicleId - 1
+    size_t liveVehicles = 0;
+    JPH::VehicleConstraint* vehicle(VehicleId id) const {
+        return id >= 1 && id <= vehicles.size() && vehicles[id - 1].c ? vehicles[id - 1].c.GetPtr() : nullptr;
+    }
     std::set<uint32_t> sensors;
     std::unordered_map<uint64_t, int> jointPairs;     // bodies joined by a constraint don't collide with each other
     size_t bodies = 0;
@@ -235,6 +244,8 @@ JoltWorld::~JoltWorld() {
     if (m_) {
         Impl& m = *m_;
         m.chars.clear();
+        for (auto& v : m.vehicles) if (v.c) { m.system.RemoveStepListener(v.c); m.system.RemoveConstraint(v.c); }
+        m.vehicles.clear();
         for (auto& c : m.constraints) if (c.c) m.system.RemoveConstraint(c.c);
         m.constraints.clear();
         JPH::BodyIDVector ids;
@@ -368,7 +379,8 @@ BodyId JoltWorld::addBody(const JoltBodyDesc& d, bool activate) {
 }
 void JoltWorld::removeBody(BodyId id) {
     if (!valid(id)) return;
-    // constraints that reference the body go first
+    // vehicles and constraints that reference the body go first
+    for (size_t i = 0; i < m_->vehicles.size(); ++i) if (m_->vehicles[i].c && m_->vehicles[i].body == id) removeVehicle(VehicleId(i + 1));
     for (size_t i = 0; i < m_->constraints.size(); ++i) {
         auto& c = m_->constraints[i];
         if (c.c && (c.c->GetBody1()->GetID() == jb(id) || c.c->GetBody2()->GetID() == jb(id))) removeConstraint(ConstraintId(i + 1));
@@ -608,6 +620,177 @@ std::vector<BodyId> JoltWorld::overlapSphere(DV3 c, float radius, uint16_t mask)
         if (std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
     }
     return out;
+}
+
+// ---------------------------------------------------------------- vehicles
+VehicleId JoltWorld::addVehicle(BodyId body, const VehicleDesc& d) {
+    if (!valid(body) || d.wheels.empty()) { error_ = "addVehicle: invalid body or no wheels"; return 0; }
+    if (m_->bi().GetMotionType(jb(body)) != JPH::EMotionType::Dynamic) { error_ = "addVehicle: the body must be dynamic"; return 0; }
+    const V3 up = normalize(d.up), fwd = normalize(d.forward), right = cross(fwd, up);
+    JPH::VehicleConstraintSettings vs;
+    vs.mUp = jv(up); vs.mForward = jv(fwd);
+    vs.mMaxPitchRollAngle = d.maxPitchRollDeg * 3.14159265f / 180.0f;
+    for (const WheelDesc& w : d.wheels) {
+        JPH::Ref<JPH::WheelSettingsWV> ws = new JPH::WheelSettingsWV;
+        ws->mPosition = jv(w.position);
+        ws->mSuspensionDirection = jv(-up);
+        ws->mSteeringAxis = jv(up);
+        ws->mWheelUp = jv(up);
+        ws->mWheelForward = jv(fwd);
+        ws->mSuspensionMinLength = std::max(0.0f, w.suspensionMin);
+        ws->mSuspensionMaxLength = std::max(ws->mSuspensionMinLength + 0.01f, w.suspensionMax);
+        ws->mSuspensionSpring.mFrequency = w.suspensionFrequency;
+        ws->mSuspensionSpring.mDamping = w.suspensionDamping;
+        ws->mRadius = w.radius; ws->mWidth = w.width;
+        ws->mMaxSteerAngle = w.maxSteerAngle;
+        ws->mMaxBrakeTorque = w.maxBrakeTorque;
+        ws->mMaxHandBrakeTorque = w.maxHandBrakeTorque;
+        vs.mWheels.push_back(JPH::Ref<JPH::WheelSettings>(ws.GetPtr()));
+    }
+    // Axles: pair wheels at the same position along the forward axis (left = smaller "right" coordinate).
+    std::vector<std::pair<int, int>> axles;
+    {
+        std::vector<bool> used(d.wheels.size(), false);
+        for (size_t i = 0; i < d.wheels.size(); ++i) {
+            if (used[i]) continue;
+            used[i] = true;
+            int best = -1; float bestD = 1e30f;
+            for (size_t j = 0; j < d.wheels.size(); ++j) {
+                if (used[j]) continue;
+                const float df = std::fabs(dot(d.wheels[i].position - d.wheels[j].position, fwd));
+                const float side = std::fabs(dot(d.wheels[i].position - d.wheels[j].position, right));
+                if (df < 0.25f && side > 0.05f && df < bestD) { bestD = df; best = int(j); }
+            }
+            if (best >= 0) {
+                used[size_t(best)] = true;
+                int l = int(i), r = best;
+                if (dot(d.wheels[size_t(l)].position, right) > dot(d.wheels[size_t(r)].position, right)) std::swap(l, r);
+                axles.push_back({l, r});
+            } else axles.push_back({int(i), -1});
+        }
+    }
+    auto* cs = new JPH::WheeledVehicleControllerSettings;
+    cs->mEngine.mMaxTorque = d.engineTorque;
+    cs->mEngine.mMinRPM = d.minRpm;
+    cs->mEngine.mMaxRPM = d.maxRpm;
+    if (!d.gearRatios.empty()) { cs->mTransmission.mGearRatios.clear(); for (float g : d.gearRatios) cs->mTransmission.mGearRatios.push_back(g); }
+    for (const auto& a : axles) {
+        const bool dl = d.wheels[size_t(a.first)].driven, dr = a.second >= 0 && d.wheels[size_t(a.second)].driven;
+        if (!dl && !dr) continue;
+        JPH::VehicleDifferentialSettings df;
+        df.mLeftWheel = dl ? a.first : -1;
+        df.mRightWheel = dr ? a.second : -1;
+        df.mDifferentialRatio = d.differentialRatio;
+        cs->mDifferentials.push_back(df);
+        if (d.antiRollStiffness > 0 && a.second >= 0) {
+            JPH::VehicleAntiRollBar bar; bar.mLeftWheel = a.first; bar.mRightWheel = a.second; bar.mStiffness = d.antiRollStiffness;
+            vs.mAntiRollBars.push_back(bar);
+        }
+    }
+    for (auto& df : cs->mDifferentials) df.mEngineTorqueRatio = 1.0f / float(cs->mDifferentials.size());
+    vs.mController = cs;
+
+    JPH::BodyLockWrite lock(m_->system.GetBodyLockInterface(), jb(body));
+    if (!lock.Succeeded()) { error_ = "addVehicle: cannot lock body"; return 0; }
+    Impl::Veh v;
+    v.c = new JPH::VehicleConstraint(lock.GetBody(), vs);
+    v.tester = new JPH::VehicleCollisionTesterCastCylinder(lock.GetBody().GetObjectLayer());
+    v.c->SetVehicleCollisionTester(v.tester);
+    v.body = body;
+    lock.ReleaseLock();
+    m_->system.AddConstraint(v.c);
+    m_->system.AddStepListener(v.c);
+    ++m_->liveVehicles;
+    for (size_t i = 0; i < m_->vehicles.size(); ++i)
+        if (!m_->vehicles[i].c) { m_->vehicles[i] = v; return VehicleId(i + 1); }
+    m_->vehicles.push_back(v);
+    return VehicleId(m_->vehicles.size());
+}
+void JoltWorld::removeVehicle(VehicleId id) {
+    JPH::VehicleConstraint* c = m_->vehicle(id);
+    if (!c) return;
+    m_->system.RemoveStepListener(c);
+    m_->system.RemoveConstraint(c);
+    m_->vehicles[id - 1] = {};
+    --m_->liveVehicles;
+}
+void JoltWorld::setVehicleInput(VehicleId id, float forward, float right, float brake, float handBrake) {
+    JPH::VehicleConstraint* c = m_->vehicle(id);
+    if (!c) return;
+    auto* ctl = static_cast<JPH::WheeledVehicleController*>(c->GetController());
+    auto clamp1 = [](float x, float lo) { return std::clamp(x, lo, 1.0f); };
+    ctl->SetDriverInput(clamp1(forward, -1), clamp1(right, -1), clamp1(brake, 0), clamp1(handBrake, 0));
+    if (forward != 0 || right != 0) m_->bi().ActivateBody(c->GetVehicleBody()->GetID());
+}
+float JoltWorld::vehicleEngineRpm(VehicleId id) const {
+    const JPH::VehicleConstraint* c = m_->vehicle(id);
+    return c ? static_cast<const JPH::WheeledVehicleController*>(c->GetController())->GetEngine().GetCurrentRPM() : 0.0f;
+}
+int JoltWorld::vehicleGear(VehicleId id) const {
+    const JPH::VehicleConstraint* c = m_->vehicle(id);
+    return c ? static_cast<const JPH::WheeledVehicleController*>(c->GetController())->GetTransmission().GetCurrentGear() : 0;
+}
+bool JoltWorld::wheelContact(VehicleId id, int w) const {
+    const JPH::VehicleConstraint* c = m_->vehicle(id);
+    return c && w >= 0 && size_t(w) < c->GetWheels().size() && c->GetWheel(JPH::uint(w))->HasContact();
+}
+BodyId JoltWorld::wheelContactBody(VehicleId id, int w) const {
+    const JPH::VehicleConstraint* c = m_->vehicle(id);
+    if (!c || w < 0 || size_t(w) >= c->GetWheels().size() || !c->GetWheel(JPH::uint(w))->HasContact()) return kNoBody;
+    return c->GetWheel(JPH::uint(w))->GetContactBodyID().GetIndexAndSequenceNumber();
+}
+float JoltWorld::wheelSuspensionLength(VehicleId id, int w) const {
+    const JPH::VehicleConstraint* c = m_->vehicle(id);
+    return c && w >= 0 && size_t(w) < c->GetWheels().size() ? c->GetWheel(JPH::uint(w))->GetSuspensionLength() : 0.0f;
+}
+void JoltWorld::wheelTransform(VehicleId id, int w, DV3& pos, Quat& rot) const {
+    const JPH::VehicleConstraint* c = m_->vehicle(id);
+    if (!c || w < 0 || size_t(w) >= c->GetWheels().size()) return;
+    JPH::RMat44 t = c->GetWheelWorldTransform(JPH::uint(w), JPH::Vec3::sAxisY(), JPH::Vec3::sAxisX());
+    pos = fr(t.GetTranslation());
+    rot = fq(t.GetQuaternion());
+}
+size_t JoltWorld::vehicleCount() const { return m_->liveVehicles; }
+
+// ---------------------------------------------------------------- fluids and air
+bool JoltWorld::applyBuoyancy(BodyId id, DV3 surfacePoint, V3 surfaceNormal, float buoyancy, float linearDrag, float angularDrag,
+                              V3 fluidVelocity, float dt) {
+    if (!valid(id)) return false;
+    return m_->bi().ApplyBuoyancyImpulse(jb(id), jr(surfacePoint), jv(normalize(surfaceNormal)), buoyancy, linearDrag, angularDrag,
+                                         jv(fluidVelocity), m_->system.GetGravity(), dt);
+}
+void JoltWorld::applyAero(BodyId id, const AeroSurface* surfaces, int count, float density, V3 wind) {
+    if (!valid(id) || !surfaces || count <= 0) return;
+    JPH::RVec3 pos, com; JPH::Quat q; JPH::Vec3 v, w;
+    {
+        JPH::BodyLockRead lock(m_->system.GetBodyLockInterfaceNoLock(), jb(id));
+        if (!lock.Succeeded()) return;
+        const JPH::Body& b = lock.GetBody();
+        pos = b.GetPosition(); com = b.GetCenterOfMassPosition(); q = b.GetRotation();
+        v = b.GetLinearVelocity(); w = b.GetAngularVelocity();
+    }
+    bool any = false;
+    for (int i = 0; i < count; ++i) {
+        const AeroSurface& s = surfaces[i];
+        const JPH::RVec3 p = pos + q * jv(s.position);
+        const JPH::Vec3 n = (q * jv(s.normal)).NormalizedOr(JPH::Vec3::sAxisY());
+        const JPH::Vec3 rel = v + w.Cross(JPH::Vec3(p - com)) - jv(wind);
+        const float speed = rel.Length();
+        if (speed < 0.05f) continue;
+        const JPH::Vec3 dir = rel / speed;
+        const float sinA = std::clamp(-dir.Dot(n), -1.0f, 1.0f), alpha = std::asin(sinA);
+        const float stall = s.stallDeg * 3.14159265f / 180.0f;
+        const float cl = std::fabs(alpha) <= stall ? s.liftSlope * alpha : 0.9f * std::sin(2.0f * alpha);
+        const float cd = s.cd0 + 1.28f * sinA * sinA;
+        const float qa = 0.5f * density * speed * speed * s.area;
+        JPH::Vec3 liftDir = n - n.Dot(dir) * dir;
+        const float ll = liftDir.Length();
+        JPH::Vec3 f = -dir * (qa * cd);
+        if (ll > 1e-6f) f += liftDir / ll * (qa * cl);
+        m_->bi().AddForce(jb(id), f, p);
+        any = true;
+    }
+    if (any) m_->bi().ActivateBody(jb(id));
 }
 
 // ---------------------------------------------------------------- characters

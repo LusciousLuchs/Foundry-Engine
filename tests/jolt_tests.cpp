@@ -182,6 +182,84 @@ int main() {
         CHECK(peak > 1.15 && peak < 1.35);   // back on the ground past the step: v^2 / 2g = 1.27
         CHECK(w.characterGrounded(c));
     }
+    // vehicle: a 1.2 t car 200 km from the origin drives, steers, brakes
+    {
+        JoltWorld w(JoltWorld::Config{});
+        const DV3 o{200000, 0, 0};
+        JoltBodyDesc gd; gd.shape = w.createBox({400, 0.5f, 400}); gd.position = o + V3{0, -0.5f, 0}; gd.motion = Motion::Static; gd.layer = 0;
+        w.addBody(gd); w.releaseShape(gd.shape);
+        JoltBodyDesc cd; cd.shape = w.createBox({0.9f, 0.3f, 2.0f}); cd.position = o + V3{0, 0.9f, 0}; cd.mass = 1200; cd.layer = 1;
+        BodyId car = w.addBody(cd); w.releaseShape(cd.shape);
+        VehicleDesc vd;
+        for (int i = 0; i < 4; ++i) {
+            WheelDesc wd; wd.position = {i % 2 ? -0.9f : 0.9f, -0.1f, i < 2 ? 1.4f : -1.4f};
+            wd.maxSteerAngle = i < 2 ? 0.5f : 0.0f; wd.maxHandBrakeTorque = i < 2 ? 0.0f : 4000.0f;
+            vd.wheels.push_back(wd);
+        }
+        VehicleId v = w.addVehicle(car, vd);
+        CHECK(v != 0 && w.vehicleCount() == 1);
+        run(w, 1.0f);
+        bool allContact = true;
+        for (int i = 0; i < 4; ++i) allContact = allContact && w.wheelContact(v, i);
+        CHECK(allContact);
+        const double y0 = w.position(car).y - o.y;
+        CHECK(y0 > 0.4 && y0 < 1.0);
+        for (int i = 0; i < 300; ++i) { w.setVehicleInput(v, 1, 0, 0, 0); w.step(1.0f / 60.0f); }
+        const double dz = w.position(car).z - o.z;
+        const float speed = length(w.linearVelocity(car));
+        std::printf("vehicle: %.1f m in 5 s, %.1f m/s, gear %d, %.0f rpm\n", dz, speed, w.vehicleGear(v), w.vehicleEngineRpm(v));
+        CHECK(dz > 15 && speed > 6 && w.vehicleGear(v) >= 1);
+        CHECK(std::fabs(w.position(car).x - o.x) < 1.0);   // drove straight
+        const DV3 before = w.position(car);
+        for (int i = 0; i < 120; ++i) { w.setVehicleInput(v, 0.5f, 1, 0, 0); w.step(1.0f / 60.0f); }
+        const DV3 after = w.position(car);
+        std::printf("vehicle: steering right moved x by %.2f\n", after.x - before.x);
+        CHECK(after.x - before.x < -1.0);                   // right of +Z with Y up is -X
+        for (int i = 0; i < 240; ++i) { w.setVehicleInput(v, 0, 0, 1, 0); w.step(1.0f / 60.0f); }
+        CHECK(length(w.linearVelocity(car)) < 0.5f);
+        DV3 wp; Quat wr; w.wheelTransform(v, 0, wp, wr);
+        CHECK(std::fabs(wp.y - o.y - 0.35) < 0.1);           // wheel centre one radius above the ground
+        CHECK(std::fabs(wr.rotate({0, 1, 0}).y) < 0.2f);     // model Y = axle, horizontal
+        w.removeBody(car);
+        CHECK(w.vehicleCount() == 0);
+    }
+    // buoyancy: a half-density box floats half submerged; a heavy one sinks
+    {
+        JoltWorld w(JoltWorld::Config{});
+        BodyId wood = box(w, {0, 2, 0});
+        BodyId rock = box(w, {5, 0, 0});
+        for (int i = 0; i < 900; ++i) {   // light drag bobs for a long time; heavy drag settles in a few seconds
+            w.applyBuoyancy(wood, {0, 0, 0}, {0, 1, 0}, 2.0f, 3.0f, 0.5f, {0, 0, 0}, 1.0f / 60.0f);
+            w.applyBuoyancy(rock, {0, 0, 0}, {0, 1, 0}, 0.5f, 0.5f, 0.05f, {0, 0, 0}, 1.0f / 60.0f);
+            w.step(1.0f / 60.0f);
+        }
+        std::printf("buoyancy: wood centre %.3f (speed %.3f), rock centre %.2f\n", w.position(wood).y, length(w.linearVelocity(wood)), w.position(rock).y);
+        CHECK(std::fabs(w.position(wood).y) < 0.08 && length(w.linearVelocity(wood)) < 0.1f);
+        CHECK(w.position(rock).y < -5);
+        CHECK(!w.applyBuoyancy(wood, {0, -10, 0}, {0, 1, 0}, 2.0f, 0.5f, 0.05f, {0, 0, 0}, 1.0f / 60.0f));   // water far below
+    }
+    // aero: a flat plate gliding at 5 degrees angle of attack gets lift; at 0 degrees only drag
+    {
+        JoltWorld::Config cfg; cfg.gravity = {0, 0, 0};
+        JoltWorld w(cfg);
+        auto plate = [&](float pitchDeg) {
+            JoltBodyDesc d; d.shape = w.createBox({2, 0.05f, 0.5f}); d.position = {pitchDeg * 10.0, 100, 0};
+            d.rotation = Quat::axisAngle({1, 0, 0}, -pitchDeg * 3.14159265f / 180.0f);   // nose (+Z) up
+            d.linearVelocity = {0, 0, 30}; d.linearDamping = 0; d.angularDamping = 1;
+            BodyId id = w.addBody(d); w.releaseShape(d.shape);
+            return id;
+        };
+        BodyId a = plate(5), b = plate(0);
+        AeroSurface wing; wing.area = 2.0f;
+        for (int i = 0; i < 30; ++i) {
+            w.applyAero(a, &wing, 1); w.applyAero(b, &wing, 1);
+            w.setAngularVelocity(a, {0, 0, 0}); w.setAngularVelocity(b, {0, 0, 0});
+            w.step(1.0f / 60.0f);
+        }
+        std::printf("aero: lift plate vy %.2f, flat plate vy %.3f vz %.2f\n", w.linearVelocity(a).y, w.linearVelocity(b).y, w.linearVelocity(b).z);
+        CHECK(w.linearVelocity(a).y > 0.5f);
+        CHECK(std::fabs(w.linearVelocity(b).y) < 0.01f && w.linearVelocity(b).z < 30.0f && w.linearVelocity(b).z > 29.0f);
+    }
     // determinism: save, simulate, restore, simulate again -> identical
     {
         JoltWorld w(JoltWorld::Config{});
