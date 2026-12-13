@@ -7,6 +7,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(FOUNDRY_BUILD_TESTS "Build tests" ON)
+# PolyBrick brick kit (art/bricks/export of the PolyBrick repo): enables the brick asset tests.
+set(FOUNDRY_BRICKS_DIR "" CACHE PATH "Directory art/bricks/export from the PolyBrick repo")
 # raylib source directory (raylib.h, raudio.c, raymath.h). Enables the raudio-based audio API and the raymath diff test.
 set(FOUNDRY_RAYLIB_DIR "" CACHE PATH "Directory containing raylib.h, raymath.h and raudio.c")
 
@@ -139,6 +141,11 @@ if(FOUNDRY_BUILD_TESTS)
   add_executable(net_tests tests/net_tests.cpp)
   target_link_libraries(net_tests PRIVATE foundry_net)
   add_test(NAME net_tests COMMAND net_tests)
+  add_executable(brick_tests tests/brick_tests.cpp)
+  target_link_libraries(brick_tests PRIVATE foundry_scene)
+  if(FOUNDRY_BRICKS_DIR)
+    add_test(NAME brick_tests COMMAND brick_tests ${FOUNDRY_BRICKS_DIR})
+  endif()
   add_executable(scene_tests tests/scene_tests.cpp)
   target_link_libraries(scene_tests PRIVATE foundry_scene)
   add_test(NAME scene_tests COMMAND scene_tests WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

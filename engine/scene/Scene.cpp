@@ -213,6 +213,7 @@ Result Scene::dispatch(const std::vector<std::string>& tk) {
     }
     if (parseKind(verb, kind)) return cmdAdd(kind, tk, 1);
     if (verb == "set") return cmdSet(tk);
+    if (verb == "place") return cmdPlace(tk);
     if (verb == "move" || verb == "rotate" || verb == "scale") {
         if (!needArgs(tk, 3)) return err("usage: " + verb + " <name> x,y,z" + (verb == "scale" ? "  (multiplies; one number scales uniformly)" : "  (adds)"));
         Entity* e = find(tk[1]);
@@ -471,13 +472,112 @@ bool Scene::raycast(const Entity& e, const Ray3& ray, float& tOut) const {
     tOut = t0; return true;
 }
 
-int Scene::pick(const Ray3& ray, float& best) const {
+int Scene::pick(const Ray3& ray, float& best, int skip) const {
     int hit = -1; best = 1e30f;
     for (size_t i = 0; i < entities.size(); ++i) {
         float t;
+        if (int(i) == skip) continue;
         if (entities[i].visible && raycast(entities[i], ray, t) && t < best) { best = t; hit = int(i); }
     }
     return hit;
+}
+
+// ---------------------------------------------------------------- bricks
+// Brick parts are modelled in metres at real size (art/bricks): footprint 8 mm per stud minus 0.2 mm,
+// body 3.2 mm per plate, studs on top. An entity's scale sets the world size of the grid.
+static constexpr float kStud = 0.008f, kPlate = 0.0032f, kClear = 0.0002f, kTol = 0.0005f;
+
+static int quarterTurns(float degY) { return ((int(std::lround(degY / 90.0f)) % 4) + 4) % 4; }
+
+bool Scene::brickInfo(const Entity& e, BrickInfo& out) const {
+    if (e.kind != Kind::Mesh) return false;
+    const ObjMesh* m = model(e.file);
+    if (!m) return false;
+    float wx = m->hi[0] - m->lo[0], wz = m->hi[2] - m->lo[2], h = m->hi[1] - m->lo[1];
+    if (std::fabs(m->hi[0] + m->lo[0]) > kTol || std::fabs(m->hi[2] + m->lo[2]) > kTol) return false;   // centred
+    int nx = int(std::lround((wx + kClear) / kStud)), nz = int(std::lround((wz + kClear) / kStud));
+    if (nx < 1 || nz < 1 || std::fabs(nx * kStud - kClear - wx) > kTol || std::fabs(nz * kStud - kClear - wz) > kTol) return false;
+    if (e.scale.x <= 0 || e.scale.y <= 0 || std::fabs(e.scale.x - e.scale.z) > 1e-4f * e.scale.x) return false;
+    if (quarterTurns(e.rot.y) % 2) std::swap(nx, nz);
+    out.studsX = nx; out.studsZ = nz;
+    out.pitch = kStud * e.scale.x;
+    out.plate = kPlate * e.scale.y;
+    out.body = std::floor(h / kPlate + 1e-3f) * out.plate;
+    out.bottom = m->lo[1] * e.scale.y;
+    return true;
+}
+
+// World-space box of an entity for stacking: bricks use their body (studs sit inside the part above).
+struct Box { float lo[3], hi[3]; };
+static Box worldBox(const Scene& sc, const Entity& e) {
+    BrickInfo b;
+    if (sc.brickInfo(e, b)) {
+        float hx = b.studsX * b.pitch * 0.5f, hz = b.studsZ * b.pitch * 0.5f, y0 = e.pos.y + b.bottom;
+        return {{e.pos.x - hx, y0, e.pos.z - hz}, {e.pos.x + hx, y0 + b.body, e.pos.z + hz}};
+    }
+    float lo[3] = {-0.5f, -0.5f, -0.5f}, hi[3] = {0.5f, 0.5f, 0.5f};
+    if (e.kind == Kind::Plane) { lo[1] = -0.01f; hi[1] = 0.01f; }
+    if (e.kind == Kind::Mesh)
+        if (const ObjMesh* m = sc.model(e.file)) for (int i = 0; i < 3; ++i) { lo[i] = m->lo[i]; hi[i] = m->hi[i]; }
+    Matrix mm = Scene::modelMatrix(e);
+    Box out{{1e30f, 1e30f, 1e30f}, {-1e30f, -1e30f, -1e30f}};
+    for (int c = 0; c < 8; ++c) {
+        Vector3 p = Vector3Transform({(c & 1) ? hi[0] : lo[0], (c & 2) ? hi[1] : lo[1], (c & 4) ? hi[2] : lo[2]}, mm);
+        float v[3] = {p.x, p.y, p.z};
+        for (int i = 0; i < 3; ++i) { out.lo[i] = std::min(out.lo[i], v[i]); out.hi[i] = std::max(out.hi[i], v[i]); }
+    }
+    return out;
+}
+
+Vector3 Scene::brickRest(const Entity& e, float x, float z, float from) const {
+    BrickInfo b;
+    if (!brickInfo(e, b)) return e.pos;
+    // odd footprints centre on a stud, even ones on the line between studs
+    float cx = (std::round(x / b.pitch - b.studsX * 0.5f) + b.studsX * 0.5f) * b.pitch;
+    float cz = (std::round(z / b.pitch - b.studsZ * 0.5f) + b.studsZ * 0.5f) * b.pitch;
+    // footprint shrunk a little so parts that only touch side by side do not count as underneath
+    const float inset = b.pitch * 0.25f, eps = b.plate * 0.05f;
+    float fx0 = cx - b.studsX * b.pitch * 0.5f + inset, fx1 = cx + b.studsX * b.pitch * 0.5f - inset;
+    float fz0 = cz - b.studsZ * b.pitch * 0.5f + inset, fz1 = cz + b.studsZ * b.pitch * 0.5f - inset;
+    std::vector<Box> under;
+    for (const Entity& o : entities) {
+        if (&o == &e || o.name == e.name || !o.visible || o.kind == Kind::Light) continue;
+        Box bx = worldBox(*this, o);
+        if (bx.hi[0] <= fx0 || bx.lo[0] >= fx1 || bx.hi[2] <= fz0 || bx.lo[2] >= fz1) continue;
+        under.push_back(bx);
+    }
+    float rest = 0;   // the ground
+    for (const Box& bx : under) if (bx.hi[1] <= from + eps) rest = std::max(rest, bx.hi[1]);
+    for (bool moved = true; moved;) {   // lift above anything the part would pass through
+        moved = false;
+        for (const Box& bx : under)
+            if (bx.hi[1] > rest + eps && bx.lo[1] < rest + b.body - eps) { rest = bx.hi[1]; moved = true; }
+    }
+    return {cx, rest - b.bottom, cz};
+}
+
+Result Scene::cmdPlace(const std::vector<std::string>& tk) {
+    if (tk.size() < 2) return err("usage: place <name> [x,z] [from=y]");
+    Entity* e = find(tk[1]);
+    if (!e) return err("no entity named '" + tk[1] + "'");
+    Entity copy = *e;
+    copy.rot = {0, float(quarterTurns(e->rot.y) * 90), 0};
+    BrickInfo b;
+    if (!brickInfo(copy, b)) return err("'" + tk[1] + "' is not a brick part (a centred mesh whose footprint is whole 8 mm studs)");
+    float x = e->pos.x, z = e->pos.z, from = 1e30f;
+    for (size_t i = 2; i < tk.size(); ++i) {
+        std::string k, v;
+        if (splitKV(tk[i], k, v)) {
+            if (k != "from" || !parseFloat(v, from)) return err("bad option '" + tk[i] + "' (from=y)");
+        } else {
+            float f[2];
+            if (!parseFloats(tk[i], 2, f)) return err("bad position '" + tk[i] + "' (expected x,z)");
+            x = f[0]; z = f[1];
+        }
+    }
+    copy.pos = brickRest(copy, x, z, from);
+    *e = copy;
+    return ok("placed " + tk[1] + " at " + v3(copy.pos), true);
 }
 
 const char* Scene::helpText() {
@@ -491,6 +591,7 @@ const char* Scene::helpText() {
 "  rotate <name> x,y,z               add degrees to rotation\n"
 "  scale <name> n | x,y,z            multiply scale\n"
 "  duplicate <name> [new] [offset=x,y,z]     delete <name>     rename <old> <new>     clear\n"
+"  place <name> [x,z] [from=y]       bricks: snap to the stud grid and rest on what is below (no higher than y)\n"
 "  sun dir= color= intensity=        ambient sky= ground=      background color=\n"
 "  shadow on=0|1 center= radius=     camera pos= target= fov=\n"
 "  list | get <name> | undo | redo | help\n"

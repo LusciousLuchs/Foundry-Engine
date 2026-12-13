@@ -63,6 +63,13 @@ struct Result {
 
 struct Ray3 { Vector3 origin, dir; };   // dir normalised
 
+struct BrickInfo {
+    int studsX = 0, studsZ = 0;   // footprint in world X / Z
+    float pitch = 0, plate = 0;   // world size of one stud and one plate
+    float body = 0;               // body height without studs (whole plates)
+    float bottom = 0;             // model's lowest point times scale (pos.y + bottom = underside)
+};
+
 class Scene {
 public:
     std::vector<Entity> entities;
@@ -91,9 +98,18 @@ public:
     const ObjMesh* model(const std::string& file, std::string* error = nullptr) const;
 
     static Matrix modelMatrix(const Entity& e);
-    // Nearest visible entity hit by the ray (-1 if none); t = distance along ray.
-    int pick(const Ray3& ray, float& t) const;
+    // Nearest visible entity hit by the ray (-1 if none); t = distance along ray. `skip` is ignored.
+    int pick(const Ray3& ray, float& t, int skip = -1) const;
     bool raycast(const Entity& e, const Ray3& ray, float& t) const;
+
+    // ---- bricks: meshes from art/bricks (8 mm studs, 3.2 mm plates in model units) times the entity's scale
+    // True if `e` is a brick part: a mesh centred on its origin whose footprint is a whole number of studs.
+    // studsX/studsZ are in world axes (a quarter turn about Y swaps them).
+    bool brickInfo(const Entity& e, BrickInfo& out) const;
+    // Where brick `e` comes to rest if put down at (x, z): centred on the stud grid and resting on the
+    // highest surface under its footprint that is no higher than `from` (the ground, y = 0, if none),
+    // then lifted above anything it would pass through. Rotation is taken as the nearest quarter turn.
+    Vector3 brickRest(const Entity& e, float x, float z, float from = 1e30f) const;
 
     static const char* helpText();
 
@@ -102,6 +118,7 @@ private:
     Result dispatch(const std::vector<std::string>& tk);
     Result cmdAdd(Kind kind, const std::vector<std::string>& tk, size_t first);
     Result cmdSet(const std::vector<std::string>& tk);
+    Result cmdPlace(const std::vector<std::string>& tk);
     std::string uniqueName(const std::string& base) const;
 
     std::vector<Snapshot> undo_, redo_;
