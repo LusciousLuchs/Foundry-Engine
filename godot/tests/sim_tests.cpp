@@ -446,9 +446,10 @@ static void groundWar() {
     const MissionType types[] = {MissionType::AirfieldStrike, MissionType::CloseSupport, MissionType::AntiShipping};
     for (MissionType mt : types) {
         int total = 0;
+        for (uint64_t seed : {uint64_t(42), uint64_t(7)})   // two seeds: one strike's luck against the flak is noise
         for (int k = 0; k < int(Type::COUNT); ++k) {
             World w; Mission m;
-            setupMission(w, m, mt, Type(k), 42);
+            setupMission(w, m, mt, Type(k), seed);
             w.playerAutopilot = true;
             bool finite = true; int scrambled = 0;
             for (int i = 0; i < 240 * 420; ++i) {
@@ -466,7 +467,7 @@ static void groundWar() {
             CHECK(finite);
             CHECK(scrambled >= 4);
         }
-        CHECKV(total >= 3, total);   // over the four aircraft: the flights find their targets and hurt them
+        CHECKV(total >= 6, total);   // over four aircraft and two seeds: the flights find their targets and hurt them
     }
 }
 

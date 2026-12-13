@@ -14,8 +14,27 @@ LSO's paddles or by lining up the IJN deck lights. You can fly four aircraft, ea
 | IJN | Mitsubishi A6M5 Zero | carrier fighter |
 | IJN | Nakajima B5N2 Type 97 ("Kate") | torpedo bomber |
 
-Both task groups are at sea in every mission: an Essex-style US carrier (USS *Coral Strait*) and a Shokaku-style
-IJN carrier (*Amagumo*), each with two destroyer escorts and their AA batteries.
+Both task groups are at sea in every mission. Each has a carrier, heavy and light cruisers and a destroyer screen,
+and now and then a battleship. Island missions add two islands with airfields, a ground war, surface forces and PT
+boats. The ships and vehicles that you do not fly follow historical classes. Their names are fictional.
+
+| | United States | Japan |
+|---|---|---|
+| Carrier | *Essex* class (CV) | *Shōkaku* class |
+| Battleship (rare) | *Iowa* class | *Yamato* class |
+| Heavy cruiser | *Baltimore* class | *Takao* class |
+| Light cruiser | *Cleveland* class | *Agano* class |
+| Destroyer | *Fletcher* class | *Kagerō* class |
+| Motor torpedo boat | Elco 80-ft PT | T-14 gyoraitei |
+| Infantry | US Marines (M1 Garand, BAR) | Imperial Japanese Army (Type 99, Type 96 LMG) |
+| Trucks | GMC CCKW-353 2½-ton 6x6 | Isuzu Type 94 6x4 |
+| Tanks | M4A2 Sherman (USMC) | Type 95 Ha-Go |
+| AA | 40 mm Bofors, M45 quad .50, 90 mm M1 | 25 mm Type 96 triple, 12.7 cm Type 89 twin |
+| Aircraft ashore | Corsairs and Dauntlesses in revetments | Zeros and Kates in revetments, scrambled to defend |
+
+Each class carries its own speed, turning circle, armour, main and secondary batteries, AA fit and, where it had
+them, torpedoes: the Type 93 on the Japanese cruisers and destroyers, the Mk 15 on the Fletchers and the Mk 13 on
+the PT boats. The Yamato fires Type 3 incendiary shells at aircraft formations.
 
 ## Rendering: Vulkan and Direct3D 12 (no DX11)
 
@@ -45,14 +64,18 @@ godot/
     Aircraft.*  AircraftData.cpp   6-DOF flight model, engine and systems, component damage model, the 4 types
     World.*                        ships, AA, bullets, bombs, torpedoes, arresting gear, LSO, debris, radio
     AI.*                           AI pilots (and the player's autopilot): CAP, dive and torpedo attacks, deck ops
-    Mission.*                      deck launch, qualification, recovery, shot-up recovery, sortie, free flight
+    Ships.cpp                      the ship classes: layouts, turrets, gunnery, torpedoes, ship handling and orders
+    Ground.*                       islands (heightfields, reefs, jungle, airfields), troops, vehicles, guns, buildings
+    Mission.*                      carrier missions, island strikes (airfield, close support, shipping), free flight
   src/game/                 the Godot front end (namespace fd), all C++
     FlightDeck.*            root node: input (keyboard, mouse, gamepad), menu, missions, debrief, command line
     Scene.*                 sky, sun, ocean, clouds, models, animation, debris, particles, wakes, LSO, wires
+    Land.cpp                island terrain, jungle canopy, trees, revetments, ground units, infantry
     Camera.*                cockpit, chase, orbit, padlock, tower/LSO, fly-by, other-aircraft views
     Hud.*                   instrument panel, gunsight, LSO / deck lights, damage panel, labels, menu, debrief
     Audio.*                 procedural engine / wind / guns / explosions into an AudioStreamGenerator
-  blender/build_models.py   builds every aircraft and ship -> blender/models/*.blend + project/assets/models/*.glb
+  blender/build_models.py   builds every aircraft, ship class, vehicle, soldier, building and tree
+                            -> blender/models/*.blend + project/assets/models/*.glb
   tools/fd_dump.cpp         writes blender/specs.json (geometry straight from the simulation's airframe data)
   tests/sim_tests.cpp       native tests of the flight and damage model, deck ops, AI and missions
   project/                  the Godot project (no scripts)
@@ -128,7 +151,7 @@ Command-line options go after `--`:
 
 | Option | Meaning |
 |--------|---------|
-| `--mission launch\|qual\|recovery\|damaged\|sortie\|free` | start straight into a mission |
+| `--mission launch\|qual\|recovery\|damaged\|sortie\|airfield\|cas\|shipping\|free` | start straight into a mission |
 | `--aircraft f4u\|sbd\|a6m\|b5n` | aircraft (default `f4u`) |
 | `--autopilot` | let the autopilot fly; press `T` to take over |
 | `--view cockpit\|chase\|orbit\|padlock\|tower\|flyby\|other` | starting view |
@@ -136,6 +159,7 @@ Command-line options go after `--`:
 | `--damage` | open the damage panel |
 | `--seed N`, `--timescale N`, `--other N`, `--help-overlay` | the mission seed, time acceleration, the aircraft followed by `other`, and the controls overlay |
 | `--shot PATH --shot-frame N [--quit-after-shot]` | save a PNG of frame N |
+| `--camera x,y,z,tx,ty,tz` | a fixed camera at x,y,z looking at tx,ty,tz (simulation metres: x north, y up, z east) |
 
 Headless check, as used during development (software Vulkan under Xvfb):
 ```
@@ -169,6 +193,17 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a godot --path g
     means you are low. Chop the throttle over the round-down yourself.
   * The hook must catch one of the wires. Miss them all and you bolter; go around. A hole in the deck or a
     fouled deck gets you waved off.
+
+## Island missions
+
+* **Airfield strike**: hit the enemy airfield, its parked aircraft, fuel and guns, while its fighters scramble.
+* **Close air support**: Marines are ashore on Kolasa, or the Japanese are counter-attacking the US beachhead on
+  Matanga if you fly a Japanese type. Break the line of bunkers, guns and tanks in front of your troops.
+* **Anti-shipping strike**: a cruiser force with PT boats near the island. Hit the biggest ship you can reach.
+
+After an island strike you can land on your own side's island airfield as well as on the carrier. The jungle canopy
+is solid: fly into it and you crash. The troops on the ground fight each other on their own. Only what your side's
+aircraft destroy counts toward the objective.
 
 ## The damage model
 

@@ -12,8 +12,10 @@ static constexpr float kGSlew = 6.0f;   // g per second the AI pilot moves its l
 static void gLoop(Aircraft& a, float gCmd) {
     a.apGCmd += clampf(gCmd - a.apGCmd, -kGSlew * kAiDt, kGSlew * kAiDt);
     const float gErr = a.apGCmd - a.gLoad;
-    a.apPitchI = clampf(a.apPitchI + 0.9f * gErr * kAiDt, -1, 1);
-    a.ctl.pitch = clampf(a.apPitchI + 0.22f * gErr - 0.25f * a.omega.z, -1, 1);
+    // the elevator's bite grows with dynamic pressure: soften the loop when fast, or it overshoots into a wing failure
+    const float sched = clampf((125.0f / std::max(a.tas, 60.0f)) * (125.0f / std::max(a.tas, 60.0f)), 0.35f, 1.0f);
+    a.apPitchI = clampf(a.apPitchI + 0.9f * sched * gErr * kAiDt, -1, 1);
+    a.ctl.pitch = clampf(a.apPitchI + sched * (0.22f * gErr - 0.25f * a.omega.z), -1, 1);
 }
 
 // Bank-to-turn steering: roll the lift vector toward the acceleration the turn needs (plus 1 g against gravity),
@@ -42,7 +44,8 @@ void steerTo(Aircraft& a, V3 dir, float maxG, float precision, bool velocityVect
     // near the target: do not roll hard for tiny corrections
     if (off < 4 * kDeg && std::fabs(rollErr) > 60 * kDeg && std::fabs(rollErr) < 120 * kDeg) rollErr = 0;
     // a small correction down: push the stick, don't roll inverted to pull it
-    if (off < 25 * kDeg && std::fabs(rollErr) >= 120 * kDeg) rollErr = wrapPi(rollErr + kPi);
+    // (only right way up: inverted, the same geometry means roll upright and pull, not push on toward the ground)
+    if (off < 25 * kDeg && std::fabs(rollErr) >= 120 * kDeg && u.y > 0.2f) rollErr = wrapPi(rollErr + kPi);
     float gCmd = clampf(dot(req, u) / kG, -1.5f, maxG);
     if (std::fabs(rollErr) > 70 * kDeg) gCmd = std::min(gCmd, 1.5f);      // roll first, then pull
     if (a.stallWarning > 0.4f) gCmd = std::min(gCmd, a.gLoad - 0.4f);       // ease off at the buffet

@@ -20,6 +20,10 @@ LANDING ABOARD
   the CUT. On the Japanese carrier, keep the red deck lamp level with the green one (red above green: you are
   low) and chop the throttle over the stern yourself.
 
+ISLAND MISSIONS
+  Airfield strike, close air support for the troops ashore, and a strike on a cruiser force with PT boats.
+  Afterwards land on the carrier or on your side's island airfield. The jungle canopy is solid: stay above it.
+
 GRAPHICS
   The game uses Direct3D 12 on Windows. To use Vulkan instead, add this to the shortcut's target:
       --rendering-driver vulkan
