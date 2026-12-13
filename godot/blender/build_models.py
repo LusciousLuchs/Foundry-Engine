@@ -704,7 +704,7 @@ class ShipBuilder:
         d = self.d; L, B = d["length"], d["beam"]
         u = x / (L * 0.5)   # -1 stern .. +1 bow
         if u > 0.25: w = math.sqrt(max(0.0, 1 - ((u - 0.25) / 0.75) ** 2)) ** 1.15
-        elif u < -0.7: w = 0.55 + 0.45 * math.sqrt(max(0.0, 1 - ((u + 0.7) / 0.3) ** 2))
+        elif u < -0.7 and d.get("hull") != "PT boat": w = 0.55 + 0.45 * math.sqrt(max(0.0, 1 - ((u + 0.7) / 0.3) ** 2))
         else: w = 1.0
         depth = clamp((y + d["draft"]) / d["draft"], 0, 1)   # bilge: narrower toward the keel
         bilge = 0.55 + 0.45 * math.sqrt(depth)
@@ -714,7 +714,7 @@ class ShipBuilder:
     def hull(self, root):
         d = self.d; L = d["length"]
         top = d["deckY"] - (5.5 if d["carrier"] else 0.0) if d["carrier"] else d["deckY"]
-        if not d["carrier"]: top = d["deckY"] * 0.75
+        if not d["carrier"]: top = d["deckY"]
         m = Mesh()
         NX = 48
         ys = [-d["draft"], -d["draft"] * 0.7, -d["draft"] * 0.35, -0.6, 0.0, 1.0, top * 0.5, top]
@@ -875,6 +875,30 @@ class ShipBuilder:
         p = Vector(a["pos"]); kind = a["kind"]; n = a["barrels"]
         side = a["side"]
         out = v(0, 0, side if side else 0)
+        deck = self.d["deckY"]
+        if not self.d["carrier"] and p.y - deck > 0.4:   # the mount's tub or pedestal down to the deck
+            r = 1.6 if kind in (0, 3, 7, 8) else 1.2 if kind in (1, 4) and n > 1 else 0.35
+            m.cyl(v(p.x, deck - 0.2, p.z), v(p.x, p.y, p.z), r, r, 10, self.m_super)
+        if kind == 5:   # twin .50 in a scarf ring
+            m.disc(p + v(0, 0.05, 0), v(0, 1, 0), 0.75, 12, self.m_dark, 0.55)
+            m.box(tuple(p + v(-0.25, 0.3, -0.25)), tuple(p + v(0.25, 0.9, 0.25)), self.m_dark)
+            for dz in (-0.12, 0.12): m.cyl(p + v(0.1, 0.8, dz), p + v(1.6, 0.85, dz), 0.04, 0.035, 5, self.m_dark)
+            return
+        if kind == 6:   # 13.2 mm Type 93, twin, on a pedestal
+            m.cyl(p, p + v(0, 0.9, 0), 0.12, 0.12, 6, self.m_dark)
+            for dz in (-0.15, 0.15): m.cyl(p + v(-0.2, 1.0, dz), p + v(1.9, 1.15, dz), 0.05, 0.04, 5, self.m_dark)
+            return
+        if kind in (7, 8):   # IJN enclosed twins: 8 cm Type 98 (Agano), 12.7 cm Type 3 (Kagero)
+            L, W, H, bl = (3.2, 2.6, 2.2, 4.4) if kind == 7 else (4.6, 3.4, 2.7, 6.2)
+            m.box(tuple(p + v(-L * 0.5, 0, -W * 0.5)), tuple(p + v(L * 0.5, H, W * 0.5)), self.m_super)
+            m.box(tuple(p + v(L * 0.15, H * 0.85, -W * 0.5)), tuple(p + v(L * 0.5, H, W * 0.5)), self.m_super)
+            for dz in (-0.45, 0.45) if kind == 7 else (-0.6, 0.6):
+                m.cyl(p + v(L * 0.45, H * 0.5, dz), p + v(L * 0.45 + bl, H * 0.62, dz), 0.1 if kind == 7 else 0.14, 0.08 if kind == 7 else 0.12, 6, self.m_dark)
+            return
+        if kind == 9:   # 90 mm M1
+            m.cyl(p, p + v(0, 1.2, 0), 1.0, 0.8, 10, self.m_super)
+            m.cyl(p + v(0, 1.6, 0), p + v(4.5, 4.0, 0), 0.12, 0.1, 6, self.m_dark)
+            return
         if kind in (0, 3):   # 5in/38 or 12.7 cm twin
             if kind == 0:
                 m.box(tuple(p + v(-2.4, 0, -1.8)), tuple(p + v(2.4, 2.4, 1.8)), self.m_super)
@@ -885,9 +909,9 @@ class ShipBuilder:
                 m.box(tuple(p + v(-1.2, 0.6, -1.4)), tuple(p + v(1.2, 2.4, 1.4)), self.m_super)
                 for dz in (-0.5, 0.5):
                     m.cyl(p + v(0.8, 1.5, dz), p + v(5.8, 2.2, dz), 0.13, 0.11, 6, self.m_dark)
-        elif kind in (1, 4):   # Bofors quad / 25 mm triple: gun tub and barrels
+        elif kind in (1, 4) and n > 1:   # Bofors quad / 25 mm triple: gun tub and barrels
             m.cyl(p + v(0, -0.2, 0), p + v(0, 1.1, 0), 2.0, 2.0, 12, self.m_super, False)
-            barrels = 4 if kind == 1 else 3
+            barrels = n
             for k in range(barrels):
                 dz = (k - (barrels - 1) * 0.5) * 0.35
                 m.cyl(p + v(0.2, 1.3, dz), p + v(3.2, 2.2, dz), 0.07, 0.06, 5, self.m_dark)
@@ -899,6 +923,134 @@ class ShipBuilder:
         m = Mesh()
         for a in self.d["aa"]: self.aa_mount(m, a)
         make_object("Guns", m, root, smooth=False)
+
+    # ---- warships: battleships, cruisers, destroyers (all built from the class layout the sim uses)
+    def turret(self, root, t, i):
+        """A main-battery turret: its own object, pivot on the turret ring, local X up (the game trains it)."""
+        c, n = t["caliber"], t["barrels"]
+        p = Vector(t["pos"]); a = t["arc"]
+        if c >= 450: L, W, H, bl = 15.5, 13.5, 4.3, 21.0      # 46 cm Type 94: the biggest guns ever mounted afloat
+        elif c >= 400: L, W, H, bl = 13.5, 11.5, 3.8, 20.3    # 16 in/50 Mk 7
+        elif c >= 200: L, W, H, bl = 8.5, 7.5 if n > 2 else 6.5, 3.0, 11.2
+        elif c >= 150: L, W, H, bl = 7.4, 7.0 if n > 2 else 5.6, 2.8, 7.6
+        else: L, W, H, bl = 5.0, 4.0, 2.4, 6.0
+        f = v(math.cos(a), 0, math.sin(a)); up = v(0, 1, 0); r = v(-math.sin(a), 0, math.cos(a))
+        deck = self.d["deckY"]
+        bm = Mesh()   # the barbette stays with the hull
+        if p.y - deck > 0.3: bm.cyl(v(p.x, deck - 0.2, p.z), v(p.x, p.y + 0.2, p.z), W * 0.46, W * 0.46, 16, self.m_super)
+        if bm.faces: make_object("Barbette%d" % i, bm, root, smooth=False)
+        m = Mesh()
+        # the gunhouse: a flat-sided box with a sloped face and a rounded back
+        m.obox(p + up * (H * 0.5) - f * (L * 0.08), (L * 0.42, H * 0.5, W * 0.5), f, up, r, self.m_super)
+        fr = p + f * (L * 0.34) + up * (H * 0.5)
+        m.poly([fr - r * (W * 0.5) - up * (H * 0.5), fr + r * (W * 0.5) - up * (H * 0.5), fr + f * (L * 0.16) + r * (W * 0.42) - up * (H * 0.5), fr + f * (L * 0.16) - r * (W * 0.42) - up * (H * 0.5)], self.m_super)
+        m.poly([fr - r * (W * 0.5) + up * (H * 0.5), fr + f * (L * 0.16) - r * (W * 0.42) - up * (H * 0.2), fr + f * (L * 0.16) + r * (W * 0.42) - up * (H * 0.2), fr + r * (W * 0.5) + up * (H * 0.5)], self.m_super)
+        for sd in (-1, 1):
+            m.poly([fr + r * (sd * W * 0.5) - up * (H * 0.5), fr + r * (sd * W * 0.5) + up * (H * 0.5), fr + f * (L * 0.16) + r * (sd * W * 0.42) - up * (H * 0.2), fr + f * (L * 0.16) + r * (sd * W * 0.42) - up * (H * 0.5)], self.m_super)
+        if c >= 200:   # rangefinder ears
+            for sd in (-1, 1): m.cyl(p - f * (L * 0.2) + up * (H * 0.75) + r * (sd * W * 0.48), p - f * (L * 0.2) + up * (H * 0.75) + r * (sd * (W * 0.48 + 1.2)), 0.45, 0.45, 8, self.m_super)
+        cal_m = c / 1000.0
+        for k in range(n):
+            dz = (k - (n - 1) * 0.5) * (W / (n + 0.6))
+            base = p + f * (L * 0.4) + up * (H * 0.45) + r * dz
+            m.cyl(base - f * 0.5, base + f * 1.5, cal_m * 1.5, cal_m * 1.5, 10, self.m_dark)   # the blast bag / mantlet
+            m.cyl(base + f * 1.5, base + f * bl, cal_m * 1.15, cal_m * 0.8, 10, self.m_steel)
+        make_object("Turret%d" % i, m, root, pivot=tuple(p), axis=(0, 1, 0), smooth=False)
+
+    def warship(self, root):
+        d = self.d; L = d["length"]; top = d["deckY"]; hull = d["hull"]
+        m = Mesh()
+        b = d["island"]; lo, hi = Vector(b["lo"]), Vector(b["hi"])
+        H = hi.y - lo.y; Lx = hi.x - lo.x
+        dd = hull == "destroyer"
+        # the deckhouse / forward superstructure, stepped, with the bridge windows
+        m.box((lo.x, top - 0.2, lo.z), (hi.x, lo.y + H * 0.45, hi.z), self.m_super)
+        m.box((lo.x + Lx * (0.1 if not dd else 0.25), lo.y + H * 0.45, lo.z * 0.8), (hi.x - Lx * 0.05, hi.y, hi.z * 0.8), self.m_super)
+        m.box((hi.x - Lx * 0.05 - 0.4, hi.y - 1.8, lo.z * 0.8 + 0.3), (hi.x - Lx * 0.05 + 0.02, hi.y - 0.9, hi.z * 0.8 - 0.3), self.m_glass)
+        structs = d["structure"]
+        mast_x = None
+        for k, sb in enumerate(structs):
+            slo, shi = Vector(sb["lo"]), Vector(sb["hi"])
+            cx, cz = (slo.x + shi.x) * 0.5, (slo.z + shi.z) * 0.5
+            h = shi.y - slo.y; dx, dz = shi.x - slo.x, shi.z - slo.z
+            if dd or k > 0:   # a funnel: raked aft, with its cap
+                rad = min(dx, dz) * 0.5
+                rake = h * (0.08 if self.usn else 0.14)
+                m.cyl(v(cx, slo.y - 1.0, cz), v(cx - rake, shi.y, cz), rad, rad * 0.95, 14, self.m_super)
+                m.cyl(v(cx - rake, shi.y, cz), v(cx - rake - 0.05, shi.y + 0.6, cz), rad * 1.02, rad * 1.02, 14, self.m_dark)
+                if dx > dz * 1.4:   # a trunked pair seen from the side: a second barrel
+                    m.cyl(v(cx + dx * 0.25, slo.y - 1.0, cz), v(cx + dx * 0.25 - rake, shi.y - 0.4, cz), rad, rad * 0.95, 14, self.m_super)
+            else:   # the tower: stacked levels, narrowing, a director on top
+                lv = 4
+                for j in range(lv):
+                    t0, t1 = j / lv, (j + 1) / lv
+                    sh = 1.0 - 0.18 * j
+                    m.box((cx - dx * 0.5 * sh, slo.y + h * t0, cz - dz * 0.5 * sh), (cx + dx * 0.5 * sh, slo.y + h * t1, cz + dz * 0.5 * sh), self.m_super)
+                m.box((cx + dx * 0.5 * 0.82 - 0.3, slo.y + h * 0.62, cz - dz * 0.38), (cx + dx * 0.5 * 0.82 + 0.02, slo.y + h * 0.7, cz + dz * 0.38), self.m_glass)
+                m.cyl(v(cx, shi.y, cz), v(cx, shi.y + 1.6, cz), dz * 0.3, dz * 0.28, 12, self.m_super)
+                m.obox(v(cx + 0.5, shi.y + 2.2, cz), (0.6, 0.35, dz * 0.45), v(1, 0, 0), v(0, 1, 0), v(0, 0, 1), self.m_dark)   # rangefinder
+                mast_x = cx - dx * 0.2
+        # the foremast (a tripod on the US ships, a pole and yard on the Japanese) with its radar
+        if mast_x is None: mast_x = lo.x + Lx * (0.45 if dd else 0.5)
+        mtop = hi.y + (9 if dd else 14)
+        mz = 0.0
+        if self.usn:
+            for dz2 in (-1.5, 1.5): m.cyl(v(mast_x - 1.5, hi.y - 2, dz2), v(mast_x, mtop, mz), 0.22, 0.16, 6, self.m_super)
+            m.cyl(v(mast_x + 1.5, hi.y - 2, 0), v(mast_x, mtop, mz), 0.22, 0.16, 6, self.m_super)
+            m.obox(v(mast_x, mtop + 1.2, mz), (0.12, 1.4 if dd else 2.4, 1.6 if dd else 2.8), v(1, 0, 0), v(0, 1, 0), v(0, 0, 1), self.m_dark)   # SC / SK air search
+        else:
+            m.cyl(v(mast_x, hi.y - 2, 0), v(mast_x - 1.0, mtop, 0), 0.25, 0.15, 6, self.m_super)
+            m.cyl(v(mast_x - 0.8, mtop - 3, -3.5), v(mast_x - 0.8, mtop - 3, 3.5), 0.08, 0.08, 4, self.m_super)
+            m.obox(v(mast_x - 0.8, mtop - 5, 0), (0.12, 0.9, 1.6), v(1, 0, 0), v(0, 1, 0), v(0, 0, 1), self.m_dark)   # Type 21 / 22
+        if not dd:   # mainmast aft
+            mm = lo.x - 6
+            m.cyl(v(mm, top, 0), v(mm, top + H + 10, 0), 0.3, 0.18, 6, self.m_super)
+        # a deckhouse aft on the smaller ships
+        if dd: m.box((-L * 0.32, top - 0.2, -2.5), (-L * 0.22, top + 3.0, 2.5), self.m_super)
+        # torpedo tubes on the centreline (destroyers, Agano); Takao's are inside the hull
+        nt = d["torpedoes"]
+        if nt > 0 and hull in ("destroyer", "light cruiser"):
+            per = 5 if (self.usn and dd) else 4
+            mounts = max(1, nt // per)
+            for j in range(mounts):
+                tx = -L * (0.06 + 0.12 * j) if dd else -L * (0.12 + 0.05 * j)
+                m.cyl(v(tx, top, 0), v(tx, top + 1.0, 0), 1.4, 1.4, 12, self.m_super)
+                if not self.usn: m.box((tx - 2.6, top + 1.0, -1.5), (tx + 2.2, top + 2.3, 1.5), self.m_super)   # the IJN tube shields
+                for k in range(per):
+                    dz = (k - (per - 1) * 0.5) * 0.62
+                    m.cyl(v(tx - 3.4, top + 1.5, dz), v(tx + 3.8, top + 1.5, dz), 0.3, 0.3, 8, self.m_steel)
+        # boats and the catapult(s) aft on cruisers and battleships
+        if not dd:
+            for sd in (-1, 1):
+                cxp = -L * 0.38
+                m.obox(v(cxp, top + 1.2, sd * 4.0), (9.0, 0.5, 0.5), v(math.cos(sd * 0.5), 0, math.sin(sd * 0.5)), v(0, 1, 0), v(-math.sin(sd * 0.5), 0, math.cos(sd * 0.5)), self.m_steel)
+            for sd in (-1, 1): m.obox(v(lo.x + 6, lo.y + H * 0.45 + 0.6, sd * (abs(lo.z) * 0.8 - 1.2)), (4.0, 0.6, 1.0), v(1, 0, 0), v(0, 1, 0), v(0, 0, 1), self.m_white)
+        make_object("Superstructure", m, root, smooth=False)
+        for i, t in enumerate(d["turrets"]):
+            if t["aa"] < 0: self.turret(root, t, i)
+
+    def pt_boat(self, root):
+        """Elco 80-ft: plywood, a low chart-house and cockpit, four Mk 13 torpedoes on roll-off racks.
+        T-14 gyoraitei: a 15 m boat, a small wheelhouse, two 45 cm torpedoes dropped over the stern."""
+        d = self.d; L = d["length"]; top = d["deckY"]
+        m = Mesh()
+        b = d["island"]; lo, hi = Vector(b["lo"]), Vector(b["hi"])
+        m.box((lo.x, top - 0.1, lo.z), (hi.x, hi.y - 0.4, hi.z), self.m_super)
+        m.box((lo.x + 0.4, hi.y - 0.4, lo.z + 0.2), (hi.x - 0.8, hi.y, hi.z - 0.2), self.m_super)
+        m.box((hi.x - 0.15, hi.y - 0.9, lo.z + 0.3), (hi.x + 0.02, hi.y - 0.5, hi.z - 0.3), self.m_glass)
+        m.cyl(v(lo.x + 1.5, hi.y, 0), v(lo.x + 1.5, hi.y + 3.0, 0), 0.06, 0.05, 5, self.m_steel)   # the radio mast
+        n = d["torpedoes"]
+        if self.usn:
+            for sd in (-1, 1):
+                for x0 in (3.0, -5.0):
+                    z = sd * (self.half_width(x0, top) - 0.35)
+                    m.cyl(v(x0 + 3.0, top + 0.35, z), v(x0 - 3.2, top + 0.35, z), 0.27, 0.27, 8, self.m_steel)
+                    m.disc(v(x0 + 3.0, top + 0.35, z), v(1, 0, 0), 0.27, 8, self.m_dark)
+        else:
+            for sd in (-1, 1):
+                z = sd * 0.7
+                m.cyl(v(-L * 0.45 + 4.5, top + 0.3, z), v(-L * 0.45 + 0.3, top + 0.3, z), 0.23, 0.23, 8, self.m_steel)
+        make_object("Superstructure", m, root, smooth=False)
 
     def destroyer(self, root):
         d = self.d; L = d["length"]; top = d["deckY"] * 0.75
@@ -927,8 +1079,287 @@ class ShipBuilder:
         root = empty(self.d["key"].upper())
         self.hull(root)
         if self.d["carrier"]: self.carrier(root)
-        else: self.destroyer(root)
+        elif self.d["hull"] == "PT boat": self.pt_boat(root)
+        else: self.warship(root)
         self.guns(root)
+        return root
+
+# ================================================================== ground units, trees, revetments
+# Unit frame as the sim's: x forward, y up, z right, origin on the ground at the centre. Vehicles and guns that
+# train have a "Turret" object (pivot on the ring, local X up). Infantry come standing and prone ("_prone").
+OD = (0.29, 0.30, 0.20)          # US olive drab
+IJA_BROWN = (0.40, 0.35, 0.22)   # Japanese Army khaki-brown
+class UnitBuilder:
+    def __init__(self, spec, variant=""):
+        self.d = spec; self.key = spec["key"] + variant; self.variant = variant
+        self.us = spec["nation"] == "usn"
+        self.m_body = material("Body_" + spec["key"], srgb(OD if self.us else IJA_BROWN), 0.85)
+        self.m_dark = material("UnitDark", srgb((0.07, 0.07, 0.07)), 0.7, 0.3)
+        self.m_steel = material("UnitSteel", srgb((0.25, 0.26, 0.27)), 0.5, 0.6)
+        self.m_tire = material("Tire", srgb((0.05, 0.05, 0.05)), 0.9)
+        self.m_canvas = material("Canvas_" + ("us" if self.us else "ija"), srgb((0.36, 0.36, 0.25) if self.us else (0.47, 0.42, 0.29)), 0.95)
+        self.m_sand = material("Sandbags", srgb((0.55, 0.49, 0.36)), 0.95)
+        self.m_wood = material("Wood", srgb((0.42, 0.31, 0.20)), 0.9)
+        self.m_log = material("Logs", srgb((0.33, 0.26, 0.18)), 0.95)
+        self.m_earth = material("Earth", srgb((0.45, 0.40, 0.30)), 1.0)
+        self.m_tin = material("Corrugated", srgb((0.40, 0.42, 0.40)), 0.6, 0.5)
+        self.m_skin = material("Skin", srgb((0.62, 0.45, 0.33)), 0.8)
+        self.m_glass = material("UnitGlass", srgb((0.06, 0.08, 0.10)), 0.1, 0.3)
+        self.m_red = material("FuelRed", srgb((0.45, 0.14, 0.10)), 0.7, 0.3)
+
+    def wheel(self, m, x, z, r, w):
+        m.cyl(v(x, r, z - w * 0.5), v(x, r, z + w * 0.5), r, r, 12, self.m_tire)
+        m.disc(v(x, r, z + (w * 0.5 + 0.01) * (1 if z > 0 else -1)), v(0, 0, 1 if z > 0 else -1), r * 0.55, 10, self.m_dark)
+
+    def sandbag_ring(self, m, r, h, gap=0.0):
+        n = 16
+        for k in range(n):
+            a0, a1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
+            if gap > 0 and math.cos((a0 + a1) * 0.5) > math.cos(gap): continue   # an opening at the back
+            p0, p1 = v(math.cos(a0) * r, 0, math.sin(a0) * r), v(math.cos(a1) * r, 0, math.sin(a1) * r)
+            o0, o1 = p0 * 1.18, p1 * 1.18
+            m.quad(p0, p1, p1 + v(0, h, 0), p0 + v(0, h, 0), self.m_sand)
+            m.quad(o1, o0, o0 + v(0, h * 0.8, 0), o1 + v(0, h * 0.8, 0), self.m_sand)
+            m.quad(p0 + v(0, h, 0), p1 + v(0, h, 0), o1 + v(0, h * 0.8, 0), o0 + v(0, h * 0.8, 0), self.m_sand)
+
+    # ---------------------------------------------------------- infantry
+    def soldier(self, root, prone):
+        us = self.us; m = Mesh()
+        uni = material("Uniform_" + ("usmc" if us else "ija"), srgb((0.31, 0.35, 0.24) if us else (0.47, 0.42, 0.28)), 0.95)   # HBT green / IJA khaki
+        helm = material("Helmet_" + ("usmc" if us else "ija"), srgb((0.27, 0.30, 0.21) if us else (0.38, 0.36, 0.24)), 0.8)
+        def body(Mx):   # build standing, then map: Mx(point) -> point
+            pts = []
+            # legs, torso, arms, head, helmet, rifle; sizes from a 1.75 m man
+            parts = []
+            for sd in (-1, 1):
+                parts.append(("cyl", v(0, 0.0, sd * 0.11), v(0, 0.85, sd * 0.11), 0.075, 0.09, uni))
+                parts.append(("box", (-0.13, 0.0, sd * 0.11 - 0.06), (0.1, 0.07, sd * 0.11 + 0.06), self.m_dark))   # boots
+            parts.append(("box", (-0.12, 0.85, -0.2), (0.12, 1.42, 0.2), uni))
+            parts.append(("box", (-0.13, 0.95, -0.21), (0.13, 1.03, 0.21), self.m_canvas))   # web belt
+            for sd in (-1, 1): parts.append(("cyl", v(0.0, 1.38, sd * 0.24), v(0.28, 1.12, sd * 0.12), 0.055, 0.05, uni))
+            parts.append(("sph", v(0, 1.58, 0), 0.105, self.m_skin))
+            if us: parts.append(("helm_us", v(0, 1.62, 0), 0.155, helm))
+            else: parts.append(("helm_ija", v(0, 1.62, 0), 0.14, helm))
+            parts.append(("cyl", v(-0.25, 0.95, -0.12), v(0.75, 1.25, 0.08), 0.022, 0.02, self.m_wood))   # rifle at the port arms
+            if not us: parts.append(("cyl", v(0.75, 1.25, 0.08), v(1.05, 1.32, 0.12), 0.008, 0.004, self.m_steel))   # the bayonet
+            for kind, *a in parts:
+                if kind == "cyl": m.cyl(Mx(a[0]), Mx(a[1]), a[2], a[3], 6, a[4])
+                elif kind == "box":
+                    lo, hi = a[0], a[1]
+                    c = Mx(v((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2))
+                    ax, ay, az = Mx(v(1, 0, 0)) - Mx(v(0, 0, 0)), Mx(v(0, 1, 0)) - Mx(v(0, 0, 0)), Mx(v(0, 0, 1)) - Mx(v(0, 0, 0))
+                    m.obox(c, ((hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2), ax, ay, az, a[2])
+                elif kind == "sph": m.sphere(Mx(a[0]), a[1], a[2], 8, 5)
+                elif kind == "helm_us":   # the M1 pot, wide brim all round
+                    m.sphere(Mx(a[0]), a[1], a[2], 10, 5)
+                    m.disc(Mx(a[0] - v(0, 0.01, 0)), Mx(v(0, 1, 0)) - Mx(v(0, 0, 0)), a[1] * 1.15, 10, a[2])
+                elif kind == "helm_ija":   # Type 90: a higher crown, small brim
+                    m.sphere(Mx(a[0] + v(0, 0.02, 0)), a[1], a[2], 10, 5)
+        if not prone: body(lambda q: q)
+        else:   # lying on his front, rifle forward: rotate the standing man 90 degrees about z, nose along +x
+            body(lambda q: v(q.y - 0.9, 0.12 + max(0.0, -q.x) * 0.3 + 0.0 * q.z, q.z) if False else v(q.y - 0.9, 0.14 - q.x * 0.45, q.z))
+        make_object("Soldier", m, root, smooth=False)
+
+    # ---------------------------------------------------------- vehicles
+    def truck(self, root):
+        d = self.d; L, W = d["halfL"], d["halfW"]; us = self.us
+        m = Mesh(); r = 0.5 if us else 0.45
+        cab_x = L * 0.35
+        m.box((-L, r + 0.35, -W * 0.85), (L * 0.98, r + 0.55, W * 0.85), self.m_dark)          # the chassis
+        m.box((cab_x + 0.2, r + 0.55, -W * 0.55), (L, r + 1.35, W * 0.55), self.m_body)          # the bonnet
+        m.box((L - 0.05, r + 0.55, -W * 0.5), (L + 0.03, r + 1.25, W * 0.5), self.m_dark)        # the grille
+        m.box((cab_x - 1.0, r + 0.55, -W * 0.9), (cab_x + 0.2, r + 1.75, W * 0.9), self.m_body)  # the cab
+        m.box((cab_x + 0.18, r + 1.35, -W * 0.8), (cab_x + 0.22, r + 1.7, W * 0.8), self.m_glass)
+        # the cargo bed with bows and a canvas tilt
+        m.box((-L, r + 0.55, -W), (cab_x - 1.1, r + 1.15, W), self.m_body)
+        bx0, bx1 = -L, cab_x - 1.1
+        m.quad(v(bx0, r + 1.15, -W), v(bx1, r + 1.15, -W), v(bx1, r + 2.6, -W * 0.85), v(bx0, r + 2.6, -W * 0.85), self.m_canvas)
+        m.quad(v(bx1, r + 1.15, W), v(bx0, r + 1.15, W), v(bx0, r + 2.6, W * 0.85), v(bx1, r + 2.6, W * 0.85), self.m_canvas)
+        m.quad(v(bx0, r + 2.6, -W * 0.85), v(bx1, r + 2.6, -W * 0.85), v(bx1, r + 2.85, 0), v(bx0, r + 2.85, 0), self.m_canvas)
+        m.quad(v(bx1, r + 2.6, W * 0.85), v(bx0, r + 2.6, W * 0.85), v(bx0, r + 2.85, 0), v(bx1, r + 2.85, 0), self.m_canvas)
+        m.poly([v(bx1, r + 1.15, -W), v(bx1, r + 1.15, W), v(bx1, r + 2.6, W * 0.85), v(bx1, r + 2.85, 0), v(bx1, r + 2.6, -W * 0.85)], self.m_canvas)
+        # wheels: the CCKW a 6x6 with dual rears, the Type 94 a 6x4
+        axles = [L * 0.72, -L * 0.35, -L * 0.72] if us else [L * 0.7, -L * 0.3, -L * 0.68]
+        for x in axles:
+            for sd in (-1, 1): self.wheel(m, x, sd * (W * 0.82), r, 0.28)
+        make_object("Body", m, root, smooth=False)
+
+    def tank(self, root):
+        d = self.d; L, W, Hh = d["halfL"], d["halfW"], d["height"]; us = self.us
+        m = Mesh()
+        tw = W * 0.28   # track width
+        hull_lo, hull_hi = 0.45, Hh * (0.62 if us else 0.58)
+        for sd in (-1, 1):   # the tracks, the bogies and road wheels
+            zc = sd * (W - tw * 0.5)
+            m.box((-L, 0.0, zc - tw * 0.5), (L * 0.96, hull_lo + 0.25, zc + tw * 0.5), self.m_dark)
+            n = 6 if us else 4
+            for k in range(n):
+                x = lerp(-L * 0.75, L * 0.7, k / (n - 1))
+                m.cyl(v(x, 0.33, zc + sd * tw * 0.52), v(x, 0.33, zc + sd * (tw * 0.52 + 0.05)), 0.3 if us else 0.28, 0.3 if us else 0.28, 10, self.m_body)
+            m.cyl(v(L * 0.9, 0.55, zc - tw * 0.5), v(L * 0.9, 0.55, zc + tw * 0.5), 0.32, 0.32, 10, self.m_dark)   # drive sprocket
+        # the hull: the Sherman's sloped glacis, the Ha-Go's riveted box with a superstructure on the left
+        if us:
+            m.box((-L, hull_lo, -W + tw), (L * 0.35, hull_hi, W - tw), self.m_body)
+            m.box((-L * 0.95, hull_lo + 0.1, -W * 0.98), (L * 0.4, hull_hi - 0.05, W * 0.98), self.m_body)   # sponsons
+            m.poly([v(L * 0.35, hull_hi, -W * 0.98), v(L * 0.35, hull_hi, W * 0.98), v(L * 0.98, hull_lo + 0.25, W * 0.9), v(L * 0.98, hull_lo + 0.25, -W * 0.9)], self.m_body)
+            for sd in (-1, 1): m.poly([v(L * 0.35, hull_lo, sd * W * 0.98), v(L * 0.98, hull_lo, sd * W * 0.9), v(L * 0.98, hull_lo + 0.25, sd * W * 0.9), v(L * 0.35, hull_hi, sd * W * 0.98)], self.m_body)
+            m.box((L * 0.55, hull_lo, -W * 0.9), (L * 0.99, hull_lo + 0.27, W * 0.9), self.m_body)
+            ring = v(-L * 0.05, hull_hi, 0); tr, th, gun, gl = 1.15, 0.85, 0.075, 2.9
+        else:
+            m.box((-L, hull_lo, -W * 0.95), (L * 0.95, hull_hi, W * 0.95), self.m_body)
+            m.box((L * 0.2, hull_hi, -W * 0.85), (L * 0.85, hull_hi + 0.35, W * 0.05), self.m_body)   # the bow machine-gun superstructure
+            ring = v(L * 0.05, hull_hi, W * 0.18); tr, th, gun, gl = 0.65, 0.6, 0.037, 1.4
+        make_object("Body", m, root, smooth=False)
+        t = Mesh()
+        t.cyl(ring, ring + v(0, th, 0), tr, tr * 0.88, 14, self.m_body)
+        if us:
+            t.box(tuple(ring + v(0.7, 0.1, -0.55)), tuple(ring + v(1.25, 0.65, 0.55)), self.m_body)   # the mantlet
+            t.cyl(ring + v(0, th, 0.35), ring + v(0, th + 0.22, 0.35), 0.35, 0.35, 10, self.m_body)  # cupola
+        else:
+            t.cyl(ring + v(0, th, -0.1), ring + v(0, th + 0.12, -0.1), 0.3, 0.3, 10, self.m_body)
+        t.cyl(ring + v(tr * 0.85, th * 0.5, 0), ring + v(tr * 0.85 + gl, th * 0.5, 0), gun * 1.4, gun, 8, self.m_steel)
+        make_object("Turret", t, root, pivot=tuple(ring), axis=(0, 1, 0), smooth=False)
+
+    # ---------------------------------------------------------- AA emplacements
+    def aa_gun(self, root):
+        key = self.d["key"]; m = Mesh(); t = Mesh()
+        ring = v(0, 0.9, 0)
+        if key == "aa_90mm":
+            self.sandbag_ring(m, 4.2, 1.2, 0.5)
+            for a in (0.4, 2.0, 3.6, 5.2): m.obox(v(math.cos(a) * 1.6, 0.15, math.sin(a) * 1.6), (1.7, 0.12, 0.18), v(math.cos(a), 0, math.sin(a)), v(0, 1, 0), v(-math.sin(a), 0, math.cos(a)), self.m_body)
+            m.cyl(v(0, 0, 0), v(0, 0.9, 0), 0.6, 0.5, 10, self.m_body)
+            t.box(tuple(ring + v(-1.2, 0, -0.9)), tuple(ring + v(1.0, 1.3, 0.9)), self.m_body)
+            t.obox(ring + v(-0.2, 1.1, 0), (1.2, 0.8, 0.95), v(1, 0, 0), v(0, 1, 0), v(0, 0, 1), self.m_body)   # the shield
+            t.cyl(ring + v(0.3, 1.2, 0), ring + v(5.0, 4.0, 0), 0.16, 0.12, 8, self.m_steel)
+        elif key == "aa_bofors":
+            self.sandbag_ring(m, 3.4, 1.0, 0.5)
+            m.box((-1.6, 0.2, -0.9), (1.6, 0.6, 0.9), self.m_body)   # the M2 carriage, wheels off
+            t.box(tuple(ring + v(-0.8, -0.2, -0.6)), tuple(ring + v(0.8, 0.6, 0.6)), self.m_body)
+            t.cyl(ring + v(0.2, 0.5, 0), ring + v(3.2, 2.0, 0), 0.1, 0.06, 8, self.m_steel)
+            t.box(tuple(ring + v(-0.3, 0.6, -0.25)), tuple(ring + v(0.6, 1.1, 0.25)), self.m_dark)   # the auto-loader and its clips
+        elif key == "aa_m45":
+            self.sandbag_ring(m, 2.8, 1.0, 0.5)
+            m.box((-1.4, 0.25, -0.9), (1.4, 0.55, 0.9), self.m_body)   # the M17 trailer bed
+            t.box(tuple(ring + v(-0.6, -0.3, -0.5)), tuple(ring + v(0.5, 0.8, 0.5)), self.m_body)
+            t.obox(ring + v(0.1, 0.6, 0), (0.06, 0.55, 0.45), v(1, 0, 0), v(0, 1, 0), v(0, 0, 1), self.m_steel)   # armour shield
+            for dy in (0.2, 0.8):
+                for sd in (-1, 1):
+                    t.box(tuple(ring + v(-0.4, dy - 0.15, sd * 0.75 - 0.15)), tuple(ring + v(0.4, dy + 0.15, sd * 0.75 + 0.15)), self.m_dark)   # ammo chests
+                    t.cyl(ring + v(0.2, dy, sd * 0.75), ring + v(1.8, dy + 0.3, sd * 0.75), 0.035, 0.03, 6, self.m_steel)
+        elif key == "aa_type96":
+            self.sandbag_ring(m, 3.0, 1.0, 0.5)
+            m.cyl(v(0, 0, 0), v(0, 0.9, 0), 0.4, 0.35, 8, self.m_body)
+            t.box(tuple(ring + v(-0.9, 0, -0.9)), tuple(ring + v(0.6, 0.6, 0.9)), self.m_body)
+            for k in range(3): t.cyl(ring + v(0.2, 0.6, (k - 1) * 0.32), ring + v(2.9, 1.9, (k - 1) * 0.32), 0.05, 0.045, 6, self.m_steel)
+            for sd in (-1, 1): t.box(tuple(ring + v(-0.7, 0.1, sd * 1.0 - 0.15)), tuple(ring + v(-0.3, 0.5, sd * 1.0 + 0.15)), self.m_dark)   # the trainer's and layer's seats
+        else:   # aa_type89: the twin 12.7 cm HA, landed for airfield defence, in a sandbagged pit
+            self.sandbag_ring(m, 4.5, 1.3, 0.5)
+            m.cyl(v(0, 0, 0), v(0, 0.9, 0), 0.8, 0.7, 10, self.m_body)
+            t.box(tuple(ring + v(-1.4, 0, -1.3)), tuple(ring + v(1.2, 1.4, 1.3)), self.m_body)
+            for sd in (-1, 1): t.cyl(ring + v(0.6, 1.0, sd * 0.45), ring + v(5.6, 3.8, sd * 0.45), 0.13, 0.11, 8, self.m_steel)
+        make_object("Emplacement", m, root, smooth=False)
+        make_object("Turret", t, root, pivot=tuple(ring), axis=(0, 1, 0), smooth=False)
+
+    # ---------------------------------------------------------- buildings
+    def building(self, root):
+        d = self.d; key = d["key"]; L, W, H = d["halfL"], d["halfW"], d["height"]
+        m = Mesh()
+        if key == "quonset":   # a half-cylinder of corrugated steel
+            n = 12
+            for k in range(n):
+                a0, a1 = math.pi * k / n, math.pi * (k + 1) / n
+                p0, p1 = v(0, math.sin(a0) * H, math.cos(a0) * W), v(0, math.sin(a1) * H, math.cos(a1) * W)
+                m.quad(p0 + v(-L, 0, 0), p1 + v(-L, 0, 0), p1 + v(L, 0, 0), p0 + v(L, 0, 0), self.m_tin)
+            for x in (-L, L): m.poly([v(x, math.sin(math.pi * k / n) * H, math.cos(math.pi * k / n) * W) for k in range(n + 1)], self.m_wood)
+            m.box((L - 0.02, 0, -0.6), (L + 0.03, 2.1, 0.6), self.m_dark)
+        elif key == "tent":   # a pyramidal squad tent
+            m.box((-L, 0, -W), (L, 1.6, W), self.m_canvas)
+            apex = v(0, H, 0)
+            for a, b in ((v(L, 1.6, -W), v(L, 1.6, W)), (v(L, 1.6, W), v(-L, 1.6, W)), (v(-L, 1.6, W), v(-L, 1.6, -W)), (v(-L, 1.6, -W), v(L, 1.6, -W))):
+                m.tri(a, b, apex, self.m_canvas)
+        elif key == "tower_us":   # a timber control tower with a glazed cab
+            for sx in (-1, 1):
+                for sz in (-1, 1): m.cyl(v(sx * L * 0.8, 0, sz * W * 0.8), v(sx * L * 0.5, H - 3.0, sz * W * 0.5), 0.15, 0.13, 6, self.m_wood)
+            m.box((-L * 0.65, H - 3.0, -W * 0.65), (L * 0.65, H - 1.0, W * 0.65), self.m_wood)
+            m.box((-L * 0.62, H - 2.2, -W * 0.66), (L * 0.62, H - 1.1, W * 0.66), self.m_glass)
+            m.box((-L * 0.75, H - 1.0, -W * 0.75), (L * 0.75, H - 0.8, W * 0.75), self.m_tin)
+            m.cyl(v(0, H - 0.8, 0), v(0, H + 3.0, 0), 0.05, 0.04, 5, self.m_steel)
+        elif key == "hangar_ijn":   # an arched timber-and-steel hangar, its doors open
+            n = 10
+            for k in range(n):
+                a0, a1 = math.pi * k / n, math.pi * (k + 1) / n
+                p0 = v(0, 4.0 + math.sin(a0) * (H - 4.0), math.cos(a0) * W); p1 = v(0, 4.0 + math.sin(a1) * (H - 4.0), math.cos(a1) * W)
+                m.quad(p0 + v(-L, 0, 0), p1 + v(-L, 0, 0), p1 + v(L, 0, 0), p0 + v(L, 0, 0), self.m_tin)
+            for sd in (-1, 1): m.quad(v(-L, 0, sd * W), v(L, 0, sd * W), v(L, 4.0, sd * W), v(-L, 4.0, sd * W), self.m_wood)
+            m.poly([v(-L, 4.0 + math.sin(math.pi * k / n) * (H - 4.0), math.cos(math.pi * k / n) * W) for k in range(n + 1)], self.m_wood)
+            m.box((-L, 0, -W), (-L + 0.2, 4.0, W), self.m_wood)
+            m.box((L - 0.4, 0, -W), (L - 0.2, 0.3, W), self.m_dark)   # the open front: dark inside
+        elif key == "barracks_ijn":   # a long timber barrack on stilts with a gable roof
+            m.box((-L, 0.6, -W), (L, H * 0.6, W), self.m_wood)
+            for k in range(-3, 4): m.box((k * L / 3.5 - 0.3, H * 0.3, W - 0.02), (k * L / 3.5 + 0.3, H * 0.5, W + 0.02), self.m_dark)
+            for sd in (-1, 1): m.quad(v(-L - 0.5, H * 0.6, sd * (W + 0.6)), v(L + 0.5, H * 0.6, sd * (W + 0.6)), v(L + 0.5, H, 0), v(-L - 0.5, H, 0), self.m_tin)
+            for x in (-L, L): m.tri(v(x, H * 0.6, -W), v(x, H * 0.6, W), v(x, H, 0), self.m_wood)
+            for x in (-L * 0.9, 0, L * 0.9):
+                for sd in (-1, 1): m.cyl(v(x, 0, sd * W * 0.9), v(x, 0.65, sd * W * 0.9), 0.12, 0.12, 6, self.m_log)
+        elif key == "bunker_ijn":   # coconut logs and coral sand, a firing slit facing forward
+            m.box((-L, 0, -W), (L, H * 0.7, W), self.m_log)
+            for k in range(6):
+                z = lerp(-W, W, k / 5)
+                m.cyl(v(-L - 0.2, H * 0.78, z), v(L + 0.2, H * 0.78, z), 0.17, 0.17, 6, self.m_log)
+            m.quad(v(-L - 2.5, 0, -W - 2.5), v(L + 2.5, 0, -W - 2.5), v(L * 0.6, H, -W * 0.6), v(-L * 0.6, H, -W * 0.6), self.m_earth)
+            m.quad(v(L + 2.5, 0, W + 2.5), v(-L - 2.5, 0, W + 2.5), v(-L * 0.6, H, W * 0.6), v(L * 0.6, H, W * 0.6), self.m_earth)
+            m.quad(v(-L - 2.5, 0, W + 2.5), v(-L - 2.5, 0, -W - 2.5), v(-L * 0.6, H, -W * 0.6), v(-L * 0.6, H, W * 0.6), self.m_earth)
+            m.quad(v(-L * 0.6, H, -W * 0.6), v(L * 0.6, H, -W * 0.6), v(L * 0.6, H, W * 0.6), v(-L * 0.6, H, W * 0.6), self.m_earth)
+            m.box((L - 0.05, H * 0.35, -W * 0.6), (L + 0.03, H * 0.55, W * 0.6), self.m_dark)
+        elif key == "fuel":   # a dump of 55-gallon drums (200-litre on the Japanese side)
+            drum = 0.29
+            for ix in range(int(L / 0.62)):
+                for iz in range(int(W / 0.62)):
+                    x, z = -L + 0.31 + ix * 1.24, -W + 0.31 + iz * 1.24
+                    if x > L or z > W: continue
+                    m.cyl(v(x, 0, z), v(x, 0.88, z), drum, drum, 10, self.m_red if (ix + iz) % 3 == 0 else self.m_body)
+        make_object("Building", m, root, smooth=False)
+
+    def build(self):
+        root = empty(self.key.upper())
+        d = self.d
+        if d["infantry"]: self.soldier(root, self.variant == "_prone")
+        elif d["key"] in ("cckw", "type94"): self.truck(root)
+        elif d["key"] in ("m4a2", "hago"): self.tank(root)
+        elif d["key"].startswith("aa_"): self.aa_gun(root)
+        else: self.building(root)
+        return root
+
+class PropBuilder:
+    """Island scenery: a coconut palm, a jungle tree, an aircraft revetment (all instanced by the game)."""
+    def __init__(self, key): self.key = key
+    def build(self):
+        root = empty(self.key.upper()); m = Mesh()
+        trunk = material("Trunk", srgb((0.38, 0.32, 0.24)), 0.95)
+        frond = material("Frond", srgb((0.20, 0.33, 0.12)), 0.8)
+        leaf = material("Canopy", srgb((0.13, 0.25, 0.09)), 0.9)
+        earth = material("Earth", srgb((0.45, 0.40, 0.30)), 1.0)
+        if self.key == "tree_palm":   # a 20 m coconut palm, leaning, a crown of drooping fronds (scaled per tree in game)
+            pts = [v(0.06 * (k / 6) ** 2 * 20, k / 6 * 20, 0) for k in range(7)]
+            for k in range(6): m.cyl(pts[k], pts[k + 1], 0.22 - 0.012 * k, 0.21 - 0.012 * (k + 1), 7, trunk, False)
+            top = pts[-1]
+            for j in range(9):
+                a = 2 * math.pi * j / 9 + 0.3
+                dr = v(math.cos(a), 0, math.sin(a))
+                side = v(-math.sin(a), 0, math.cos(a))
+                p0 = top; p1 = top + dr * 2.6 + v(0, 0.6, 0); p2 = top + dr * 5.0 - v(0, 1.4, 0)
+                for q0, q1, w0, w1 in ((p0, p1, 0.1, 0.55), (p1, p2, 0.55, 0.08)):
+                    m.quad(q0 - side * w0, q0 + side * w0, q1 + side * w1, q1 - side * w1, frond)
+            for j in range(4): m.sphere(top + v(math.cos(j * 1.6) * 0.3, -0.4, math.sin(j * 1.6) * 0.3), 0.18, trunk, 6, 4)   # coconuts
+        elif self.key == "tree_jungle":   # a 25 m rain-forest tree: a straight trunk and a broad crown of foliage clumps
+            m.cyl(v(0, 0, 0), v(0, 17, 0), 0.5, 0.35, 8, trunk, False)
+            for (x, y, z, r) in ((0, 20, 0, 5.0), (3, 18.5, 1.5, 3.6), (-2.8, 18.8, -1.8, 3.8), (1.2, 19.5, -3.2, 3.4), (-1.5, 19, 3.0, 3.5), (0.5, 22.5, 0.3, 3.2)):
+                m.sphere(v(x, y, z), r, leaf, 9, 5)
+        else:   # revetment: a U of earth and coconut logs, 22 m across, open toward +x (the taxiway)
+            for (x0, x1, z0, z1) in ((-11, 11, -12, -10), (-11, 11, 10, 12), (-13, -11, -12, 12)):
+                m.quad(v(x0, 0, z0), v(x1, 0, z0), v(x1, 3.0, z0 + 0.6 if z0 < 0 else z0), v(x0, 3.0, z0 + 0.6 if z0 < 0 else z0), earth)
+                m.box((x0, 0, z0), (x1, 3.0, z1), earth)
+        make_object("Prop", m, root, smooth=self.key != "revetment", sharp_deg=60)
         return root
 
 # ================================================================== driver
@@ -947,11 +1378,15 @@ def save_and_export(key):
         bpy.ops.export_scene.gltf(**kw)
 
 def main():
-    jobs = [(a["key"], a, AircraftBuilder) for a in SPECS["aircraft"]] + [(s["key"], s, ShipBuilder) for s in SPECS["ships"]]
-    for key, spec, B in jobs:
+    jobs = [(a["key"], lambda a=a: AircraftBuilder(a)) for a in SPECS["aircraft"]] + [(s["key"], lambda s=s: ShipBuilder(s)) for s in SPECS["ships"]]
+    for u in SPECS.get("units", []):
+        jobs.append((u["key"], lambda u=u: UnitBuilder(u)))
+        if u["infantry"]: jobs.append((u["key"] + "_prone", lambda u=u: UnitBuilder(u, "_prone")))
+    for k in ("tree_palm", "tree_jungle", "revetment"): jobs.append((k, lambda k=k: PropBuilder(k)))
+    for key, make in jobs:
         if only and key not in only: continue
         reset()
-        root = B(spec).build()
+        root = make().build()
         n = sum(1 for o in bpy.data.objects)
         tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in bpy.data.objects if o.type == "MESH")
         save_and_export(key)

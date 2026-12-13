@@ -56,7 +56,9 @@ void aircraft(Type t, bool last) {
 }
 
 void ship(const Ship& s, const char* key, bool last) {
+    const ShipClassDef& cd = s.def();
     raw("{\"key\":" + str(key) + ",\"name\":" + str(s.name) + ",\"nation\":" + str(s.side == Nation::USN ? "usn" : "ijn"));
+    raw(",\"className\":" + str(cd.className) + ",\"hull\":" + str(hullName(s.hull)) + ",\"torpedoes\":" + std::to_string(cd.torpedoes));
     raw(",\"carrier\":" + std::string(s.carrier ? "true" : "false"));
     raw(",\"length\":" + num(s.length) + ",\"beam\":" + num(s.beam) + ",\"deckY\":" + num(s.deckY) + ",\"draft\":" + num(s.draft));
     raw(",\"deckAft\":" + num(s.deckAft) + ",\"deckFwd\":" + num(s.deckFwd) + ",\"deckHalfW\":" + num(s.deckHalfW));
@@ -68,6 +70,14 @@ void ship(const Ship& s, const char* key, bool last) {
         const AAMount& m = s.aa[i];
         raw("{\"pos\":" + vec(m.local) + ",\"kind\":" + std::to_string(m.kind) + ",\"barrels\":" + std::to_string(m.barrels) + ",\"side\":" + std::to_string(m.side) + "}" + (i + 1 < s.aa.size() ? "," : ""));
     }
+    raw("],\"turrets\":[");
+    for (size_t i = 0; i < s.turrets.size(); ++i) {
+        const Turret& t = s.turrets[i];
+        raw("{\"pos\":" + vec(t.local) + ",\"barrels\":" + std::to_string(t.barrels) + ",\"caliber\":" + num(t.caliber) +
+            ",\"arc\":" + num(t.arcCenter) + ",\"aa\":" + std::to_string(t.aa) + "}" + (i + 1 < s.turrets.size() ? "," : ""));
+    }
+    raw("],\"structure\":[");
+    for (size_t i = 0; i < s.structure.size(); ++i) raw(box(s.structure[i]) + (i + 1 < s.structure.size() ? "," : ""));
     raw("],\"landingLights\":[");
     for (size_t i = 0; i < s.landingLights.size(); ++i)
         raw("{\"pos\":" + vec(s.landingLights[i].local) + ",\"red\":" + std::string(s.landingLights[i].red ? "true" : "false") + "}" + (i + 1 < s.landingLights.size() ? "," : ""));
@@ -82,15 +92,20 @@ int main(int argc, char** argv) {
     for (int k = 0; k < int(Type::COUNT); ++k) aircraft(Type(k), k + 1 == int(Type::COUNT));
     raw("],\"ships\":[\n");
     World w;
-    const int us = w.addCarrierGroup(Nation::USN, {0, 0, 0}, 0, 0);
-    const int jp = w.addCarrierGroup(Nation::IJN, {0, 0, 50000}, 0, 0);
-    int usDD = -1, jpDD = -1;
-    for (const Ship& s : w.ships)
-        if (!s.carrier) { if (s.side == Nation::USN && usDD < 0) usDD = s.id; if (s.side == Nation::IJN && jpDD < 0) jpDD = s.id; }
-    ship(w.ships[size_t(us)], "cv_usn", false);
-    ship(w.ships[size_t(jp)], "cv_ijn", false);
-    ship(w.ships[size_t(usDD)], "dd_usn", false);
-    ship(w.ships[size_t(jpDD)], "dd_ijn", true);
+    for (int c = 0; c < int(ShipClass::COUNT); ++c) {
+        const ShipClassDef& d = shipClassDef(ShipClass(c));
+        const int id = w.addShip(ShipClass(c), d.className, {0, 0, 50000.0f * float(c)}, 0, 0);
+        ship(w.ships[size_t(id)], d.key, c + 1 == int(ShipClass::COUNT));
+    }
+    raw("],\"units\":[\n");
+    for (int u = 0; u < int(UnitType::COUNT); ++u) {
+        const UnitDef& d = unitDef(UnitType(u));
+        raw("{\"key\":" + str(d.key) + ",\"name\":" + str(d.name) + ",\"nation\":" + str(d.side == Nation::USN ? "usn" : "ijn"));
+        raw(",\"halfL\":" + num(d.halfL) + ",\"halfW\":" + num(d.halfW) + ",\"height\":" + num(d.height));
+        raw(",\"infantry\":" + std::string(d.infantry ? "true" : "false") + ",\"vehicle\":" + std::string(d.vehicle ? "true" : "false"));
+        raw(",\"structure\":" + std::string(d.structure ? "true" : "false") + ",\"aaKind\":" + std::to_string(d.aaKind) + ",\"aaBarrels\":" + std::to_string(d.aaBarrels) + "}");
+        raw(u + 1 < int(UnitType::COUNT) ? ",\n" : "\n");
+    }
     raw("]}\n");
     FILE* f = std::fopen(path, "wb");
     if (!f) { std::perror(path); return 1; }
