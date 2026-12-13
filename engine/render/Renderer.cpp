@@ -216,7 +216,7 @@ bool Renderer::createPipelineLayouts() {
 
 // ------------------------------------------------------------------------------------- pipelines
 VkPipeline Renderer::getPipeline(const Cmd& c) {
-    const bool cull = c.st.cullBack && (c.kind == kCustom || c.kind == kLitMesh);
+    const bool cull = c.st.cullBack && (c.kind == kCustom || (c.kind == kLitMesh && c.litCull));
     uint64_t key = uint64_t(c.kind) | uint64_t(c.topo) << 3 | uint64_t(c.st.blend) << 4 | uint64_t(c.st.depthTest) << 6 |
                    uint64_t(c.st.depthWrite) << 7 | uint64_t(cull) << 8 | uint64_t(uint32_t(c.shader)) << 9 |
                    uint64_t(c.pass != 0) << 42 | uint64_t(c.pass == 0 && ctx_.samples() > 1) << 43;
@@ -256,7 +256,7 @@ VkPipeline Renderer::buildPipeline(const Cmd& c) {
     vp.viewportCount = 1; vp.scissorCount = 1;
     VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     rs.polygonMode = VK_POLYGON_MODE_FILL; rs.lineWidth = 1.0f;
-    rs.cullMode = ((c.kind == kCustom || c.kind == kLitMesh) && c.st.cullBack) ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+    rs.cullMode = (c.st.cullBack && (c.kind == kCustom || (c.kind == kLitMesh && c.litCull))) ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
     // The y flip in clipFix keeps on-screen orientation (raylib's CCW front faces stay CCW). Render-target passes
     // skip the flip, so the same triangles look clockwise in framebuffer space.
     rs.frontFace = c.pass ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
@@ -804,7 +804,7 @@ void Renderer::drawCustomMesh(int shader, int mesh, Topo topo, const StdUniforms
     cmds_.push_back(c);
 }
 
-void Renderer::drawLitMesh(int mesh, const Instance* inst, uint32_t n, int texture) {
+void Renderer::drawLitMesh(int mesh, const Instance* inst, uint32_t n, int texture, bool cullBack) {
     if (!inFrame_ || curSeg_ < 0 || !inst || !n) return;
     if (mesh < 1 || size_t(mesh) > meshes_.size() || !meshes_[size_t(mesh - 1)].used) return;
     GpuMesh& m = meshes_[size_t(mesh - 1)];
@@ -817,7 +817,7 @@ void Renderer::drawLitMesh(int mesh, const Instance* inst, uint32_t n, int textu
     Cmd c{}; c.kind = kLitMesh; c.topo = Topo::Triangles; c.st = drawState(); c.overlay = overlay_;
     c.segment = curSeg_; c.mesh = mesh; c.first = 0; c.count = m.count; c.pass = uint8_t(curPass_);
     c.texture = texture > 0 ? texture : 1;
-    c.instFirst = nInst_; c.instCount = n;
+    c.instFirst = nInst_; c.instCount = n; c.litCull = cullBack;
     nInst_ += n;
     cmds_.push_back(c);
 }

@@ -16,7 +16,7 @@ Lightweight, fast, good lighting, Vulkan only.
                 sun shadow map, lights
     compat/     raylib-compatible API (math, window, input, 3D/2D drawing, shaders, textures, fonts, audio)
     ui/         Dear ImGui backend (rlImGui-compatible entry points)
-    scene/      text scene format, command interpreter, OBJ import, scene renderer
+    scene/      text scene format, command interpreter, OBJ and glTF 2.0 import, scene renderer
     editor/     live scene editor; tools/fscene.cpp is its command-line twin
 
 ## Rendering
@@ -81,6 +81,25 @@ the vertex shader (`litmesh.vert`) applies a per-instance model matrix and tint,
 texture (whose UVs the CPU path box-projects in world space), still takes the CPU-transformed path.
 `examples/instancing_demo.cpp` draws the same field both ways side by side; at 1,600 objects submission costs 77 µs a frame
 instanced against 33 ms CPU-transformed.
+
+## Models (glTF 2.0)
+`engine/scene/Gltf.{hpp,cpp}` loads `.gltf` (external, embedded or data-URI buffers) and `.glb` with cgltf
+(`third_party/cgltf`, MIT). It is pure C++ (no renderer), so it is tested natively by `tests/gltf_tests.cpp`, which also
+summarises any model files given on its command line. Loaded: the node tree (names, parents, local TRS or matrix), triangle
+primitives (triangles, strips and fans; positions, normals, TEXCOORD_0, COLOR_0, any index type), materials (base colour
+factor and texture, metallic/roughness factors, emissive, double-sided, alpha mode), images and TRS animations (linear,
+step; cubic spline uses the key values). Not loaded: skins, morph targets, cameras, lights, other UV sets, extensions.
+
+The compat layer offers two ways to draw them, both on the GPU-instanced lit path:
+- raylib's `LoadModel` / `DrawModel(Ex)` / `UnloadModel` (also OBJ): node transforms are baked into the meshes, one mesh
+  per primitive, so the result is a plain raylib `Model`.
+- Foundry's `NodeModel` (`LoadNodeModel`): the node tree stays, and nodes can be posed (`SetNodeTransform`,
+  `SetNodeVisible`, `ApplyNodeModelAnimation`) between draws; `GetNodeWorldTransform` gives attachment points.
+  `DrawNodeModelInstanced` draws many copies in one pose with one instanced draw per primitive. Single-sided materials are
+  back-face culled; double-sided ones are not.
+
+Colours: glTF factors and vertex colours are linear, the renderer's are sRGB-encoded, so they are converted on load.
+`examples/model_demo.cpp` draws a carrier and posed and parked fighters from glTF files.
 
 ## Dear ImGui
 `engine/ui/rlImGui.{hpp,cpp}` is a Dear ImGui 1.92 backend on the renderer with the entry points the game uses from rlImGui

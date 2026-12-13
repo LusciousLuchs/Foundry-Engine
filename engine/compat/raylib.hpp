@@ -115,6 +115,7 @@ FilePathList LoadDroppedFiles();
 void UnloadDroppedFiles(FilePathList files);
 int GetKeyPressed();                                 // next pressed key code (0 when none)
 void SetTraceLogCallback(TraceLogCallback callback);
+void TraceLog(int logLevel, const char* text, ...);   // warnings and errors go to stderr unless a callback is set
 
 // ---- window / timing ----
 void InitWindow(int width, int height, const char* title);
@@ -228,6 +229,45 @@ void DrawPlane(Vector3 center, Vector2 size, Color c);
 void DrawGrid(int slices, float spacing);
 void DrawMesh(Mesh mesh, Material material, Matrix transform);
 void DrawMeshInstanced(Mesh mesh, Material material, const Matrix* transforms, int instances);
+
+// ---- models (raylib API). LoadModel reads .obj, .gltf and .glb; glTF node transforms are baked into the meshes,
+// one mesh per primitive. Use LoadNodeModel below to keep the node tree. ----
+struct BoundingBox { Vector3 min, max; };
+struct Model { Matrix transform; int meshCount, materialCount; Mesh* meshes; Material* materials; int* meshMaterial; };
+Model LoadModel(const char* fileName);
+Model LoadModelFromMesh(Mesh mesh);
+bool IsModelValid(Model model);
+void UnloadModel(Model model);
+void DrawModel(Model model, Vector3 position, float scale, Color tint);
+void DrawModelEx(Model model, Vector3 position, Vector3 rotationAxis, float rotationAngle, Vector3 scale, Color tint);
+BoundingBox GetMeshBoundingBox(Mesh mesh);
+BoundingBox GetModelBoundingBox(Model model);
+void DrawBoundingBox(BoundingBox box, Color color);
+
+// ---- Foundry extension: glTF node-tree models. Each node keeps its name, parent and local transform, and can be
+// posed on its own (control surfaces, propellers, landing gear) without touching the meshes, which stay on the GPU.
+// Drawn with the built-in lighting; materials keep their base colour, base-colour texture and double-sidedness. ----
+struct NodeModel;   // opaque
+NodeModel* LoadNodeModel(const char* fileName);     // .gltf / .glb; nullptr on failure (logged with TraceLog)
+void UnloadNodeModel(NodeModel* model);
+int GetNodeCount(const NodeModel* model);
+int FindModelNode(const NodeModel* model, const char* name);   // -1 if absent
+const char* GetNodeName(const NodeModel* model, int node);
+int GetNodeParent(const NodeModel* model, int node);           // -1 for a root
+Matrix GetNodeRestTransform(const NodeModel* model, int node);  // local transform as authored
+Matrix GetNodeTransform(const NodeModel* model, int node);      // current local transform
+void SetNodeTransform(NodeModel* model, int node, Matrix local);   // e.g. MatrixMultiply(MatrixRotateX(a), rest)
+void ResetNodeTransforms(NodeModel* model);                     // back to the rest pose, all nodes visible
+void SetNodeVisible(NodeModel* model, int node, bool visible);  // a hidden node hides its children too
+Matrix GetNodeWorldTransform(const NodeModel* model, int node, Matrix modelTransform);
+BoundingBox GetNodeModelBoundingBox(const NodeModel* model);   // rest pose, model space
+int GetNodeModelAnimationCount(const NodeModel* model);
+const char* GetNodeModelAnimationName(const NodeModel* model, int index);
+float GetNodeModelAnimationLength(const NodeModel* model, int index);   // seconds
+void ApplyNodeModelAnimation(NodeModel* model, int index, float time, bool loop);   // sets the animated nodes' transforms
+void DrawNodeModel(const NodeModel* model, Matrix transform, Color tint);
+// Many copies in the current pose: one instanced draw per mesh primitive.
+void DrawNodeModelInstanced(const NodeModel* model, const Matrix* transforms, int count, Color tint);
 
 Mesh GenMeshPlane(float width, float length, int resX, int resZ);
 Mesh GenMeshCube(float width, float height, float length);

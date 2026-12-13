@@ -120,9 +120,10 @@ public:
     void destroyMesh(int id);                                                       // freed once the GPU is done with it
     void drawCustomMesh(int shader, int mesh, Topo topo, const StdUniforms& u, int texture);
     // Draw a GPU-resident mesh with the built-in lighting, once per instance, in one draw call (inside begin3D).
-    // The vertices stay on the GPU and are transformed there; opaque instances cast sun shadows. Back faces are
-    // culled when culling is on (setCullBack), with counter-clockwise front faces (glTF, raylib).
-    void drawLitMesh(int mesh, const Instance* inst, uint32_t n, int texture = 0);
+    // The vertices stay on the GPU and are transformed there; opaque instances cast sun shadows. Both sides are drawn
+    // (like the CPU lit path) unless cullBack is set and culling is on (setCullBack): then back faces, with
+    // counter-clockwise front faces (glTF, raylib), are culled.
+    void drawLitMesh(int mesh, const Instance* inst, uint32_t n, int texture = 0, bool cullBack = false);
     // Draw with a ported shader. Vertices are in the space the shader expects (mesh-local for 3D,
     // pixels for 2D); matrices come in `u`. texture 0 = white.
     void drawCustom(int shader, const Vertex* v, uint32_t n, Topo topo, const StdUniforms& u, int texture);
@@ -170,6 +171,7 @@ private:
         uint8_t pass = 0;                // 0 = window, k > 0 = passes_[k]
         uint32_t first = 0, count = 0, uboOffset = 0;
         uint32_t instFirst = 0, instCount = 1;   // kLitMesh: instances in the frame's instance buffer
+        bool litCull = false;                    // kLitMesh: the draw asked for back-face culling
     };
     struct Shader {
         VkShaderModule vs = nullptr, fs = nullptr;

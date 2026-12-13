@@ -109,6 +109,8 @@ Vector3 faceNormal(Vector3 a, Vector3 b, Vector3 c) {
 namespace internal {
 render::Renderer& renderer() { return S().rend; }
 platform::Window& window() { return S().win; }
+bool ready() { return S().ready; }
+const Matrix* modelTransform() { return S().xformActive ? &S().transform : nullptr; }
 } // namespace internal
 
 // ================= window / timing =================
@@ -246,6 +248,17 @@ FilePathList LoadDroppedFiles() {
 void UnloadDroppedFiles(FilePathList l) { for (unsigned i = 0; i < l.count; ++i) std::free(l.paths[i]); std::free(l.paths); }
 int GetKeyPressed() { return S().win.popKey(); }
 void SetTraceLogCallback(TraceLogCallback cb) { S().traceCb = cb; }
+void TraceLog(int level, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    if (S().traceCb) S().traceCb(level, fmt, ap);
+    else if (level >= LOG_WARNING) {
+        std::fprintf(stderr, level >= LOG_ERROR ? "ERROR: " : "WARNING: ");
+        std::vfprintf(stderr, fmt, ap);
+        std::fputc('\n', stderr);
+    }
+    va_end(ap);
+}
 
 // ================= input =================
 bool IsKeyDown(int k) { return S().win.isKeyDown(k); }
