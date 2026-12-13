@@ -549,6 +549,64 @@ void DrawMeshInstanced(Mesh m, Material mat, const Matrix* transforms, int count
     for (int k = 0; k < count; ++k) DrawMesh(m, mat, transforms[k]);
 }
 
+// Foundry extension: open water around `center` (a point at sea level), out to `radius`. The ripples are anchored
+// to the world: `worldOffset` is the world x / z of the scene's origin (a floating-origin game passes the eye's true
+// position); `time` drives the waves. A polar grid, fine near the centre and coarse at the horizon.
+void DrawWater(Vector3 center, float radius, Vector2 worldOffset, float time, Color deep) {
+    if (!S().inFrame || radius <= 0) return;
+    constexpr int kSeg = 72, kRings = 40;
+    const float wx = std::fmod(worldOffset.x, 3600.0f), wz = std::fmod(worldOffset.y, 3600.0f);
+    const float t = std::fmod(time, 3600.0f);
+    float ring[kRings + 1];
+    ring[0] = 0;
+    const float r1 = 2.0f, k = std::pow(radius / r1, 1.0f / float(kRings - 1));
+    for (int i = 1; i <= kRings; ++i) ring[i] = r1 * std::pow(k, float(i - 1));
+    static std::vector<Vertex3D> v;
+    v.clear();
+    v.reserve(size_t(kSeg) * kRings * 6);
+    auto vert = [&](float r, float a) {
+        Vertex3D q{};
+        const float x = r * std::cos(a), z = r * std::sin(a);
+        q.x = center.x + x; q.y = center.y; q.z = center.z + z;
+        q.u = wx + q.x; q.v = wz + q.z;
+        q.nx = t; q.ny = 1; q.nz = 0;
+        q.r = deep.r; q.g = deep.g; q.b = deep.b; q.a = 255;
+        return q;
+    };
+    for (int i = 0; i < kRings; ++i)
+        for (int j = 0; j < kSeg; ++j) {
+            const float a0 = 2 * PI * float(j) / kSeg, a1 = 2 * PI * float(j + 1) / kSeg;
+            const Vertex3D p00 = vert(ring[i], a0), p01 = vert(ring[i], a1), p10 = vert(ring[i + 1], a0), p11 = vert(ring[i + 1], a1);
+            v.push_back(p00); v.push_back(p11); v.push_back(p10);
+            if (i > 0) { v.push_back(p00); v.push_back(p01); v.push_back(p11); }   // the innermost ring is a fan
+        }
+    S().rend.water(v.data(), uint32_t(v.size()));
+}
+
+// Foundry extension: a mesh drawn as water (shallows, lagoons, rivers): the mesh's vertex colours are the water's
+// colour and opacity. `worldOffset` and `time` as for DrawWater.
+void DrawWaterMesh(Mesh m, Matrix transform, Vector2 worldOffset, float time) {
+    if (!S().inFrame || !m.vertices || m.vertexCount <= 0) return;
+    if (S().xformActive) transform = MatrixMultiply(transform, S().transform);
+    const float wx = std::fmod(worldOffset.x, 3600.0f), wz = std::fmod(worldOffset.y, 3600.0f), t = std::fmod(time, 3600.0f);
+    static std::vector<Vertex3D> v;
+    v.clear();
+    const int n = m.indices ? m.triangleCount * 3 : m.vertexCount - m.vertexCount % 3;
+    v.reserve(size_t(n));
+    for (int k = 0; k < n; ++k) {
+        const int i = m.indices ? m.indices[k] : k;
+        const Vector3 p = Vector3Transform({m.vertices[i * 3], m.vertices[i * 3 + 1], m.vertices[i * 3 + 2]}, transform);
+        Vertex3D q{};
+        q.x = p.x; q.y = p.y; q.z = p.z;
+        q.u = wx + p.x; q.v = wz + p.z;
+        q.nx = t; q.ny = 1;
+        if (m.colors) { q.r = m.colors[i * 4]; q.g = m.colors[i * 4 + 1]; q.b = m.colors[i * 4 + 2]; q.a = m.colors[i * 4 + 3]; }
+        else q.r = q.g = q.b = q.a = 255;
+        v.push_back(q);
+    }
+    S().rend.water(v.data(), uint32_t(v.size()));
+}
+
 // Foundry extension: DrawMeshInstanced with a colour per instance (multiplied with the material colour).
 void DrawMeshInstancedTinted(Mesh m, Material mat, const Matrix* transforms, const Color* tints, int count) {
     if (!transforms || !tints || count <= 0 || !m.vertices || m.vertexCount <= 0) return;

@@ -41,7 +41,8 @@ float sunShadow(vec3 worldPos, vec3 n) {
 vec3 shade(vec3 albedo, vec3 n, vec3 v, vec3 l, vec3 radiance) {
     float ndl = max(dot(n, l), 0.0);
     vec3 h = normalize(l + v);
-    float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.3;
+    // Schlick-weighted, so broad surfaces seen from above (ground, decks) don't wash out while glancing light still glints
+    float spec = pow(max(dot(n, h), 0.0), 48.0) * mix(0.04, 0.5, pow(1.0 - max(dot(v, h), 0.0), 5.0));
     return radiance * (albedo * ndl + vec3(spec * ndl));
 }
 

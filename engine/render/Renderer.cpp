@@ -1,6 +1,7 @@
 #include "render/Renderer.hpp"
 #include "rhi/vulkan/shaders/lit.vert.spv.h"
 #include "rhi/vulkan/shaders/lit.frag.spv.h"
+#include "rhi/vulkan/shaders/water.frag.spv.h"
 #include "rhi/vulkan/shaders/ui.vert.spv.h"
 #include "rhi/vulkan/shaders/ui.frag.spv.h"
 #include "rhi/vulkan/shaders/shadow.vert.spv.h"
@@ -153,6 +154,7 @@ bool Renderer::createPipelineLayouts() {
     mods_[6] = makeModule(ctx_, sprite_frag_spv, sizeof sprite_frag_spv);
     mods_[7] = makeModule(ctx_, litmesh_vert_spv, sizeof litmesh_vert_spv);
     mods_[8] = makeModule(ctx_, shadow_inst_vert_spv, sizeof shadow_inst_vert_spv);
+    mods_[9] = makeModule(ctx_, water_frag_spv, sizeof water_frag_spv);
 
     VkPushConstantRange litPc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80};
     VkPipelineLayoutCreateInfo l{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -231,6 +233,7 @@ VkPipeline Renderer::buildPipeline(const Cmd& c) {
     const Fns& f = ctx_.fn();
     VkShaderModule vs, fs; VkPipelineLayout layout;
     if (c.kind == kLit) { vs = mods_[0]; fs = mods_[1]; layout = litLayout_; }
+    else if (c.kind == kWater) { vs = mods_[0]; fs = mods_[9]; layout = litLayout_; }
     else if (c.kind == kLitMesh) { vs = mods_[7]; fs = mods_[1]; layout = litLayout_; }
     else if (c.kind == kUi) { vs = mods_[2]; fs = mods_[3]; layout = uiLayout_; }
     else if (c.kind == kSprite) { vs = mods_[5]; fs = mods_[6]; layout = spriteLayout_; }
@@ -600,6 +603,17 @@ void Renderer::tri(const Vertex& a, const Vertex& b, const Vertex& c) {
     nVerts_ += 3; pushCmd(cmd);
 }
 
+void Renderer::water(const Vertex* v, uint32_t n) {
+    if (!inFrame_ || curSeg_ < 0 || n == 0) return;
+    Vertex* p = reserve(n);
+    if (!p) return;
+    std::memcpy(p, v, n * sizeof(Vertex));
+    Cmd cmd{}; cmd.kind = kWater; cmd.topo = Topo::Triangles; cmd.st = drawState(); cmd.overlay = overlay_;
+    cmd.segment = curSeg_; cmd.first = nVerts_; cmd.count = n; cmd.pass = uint8_t(curPass_);
+    cmd.texture = 1;
+    nVerts_ += n; pushCmd(cmd);
+}
+
 void Renderer::line(const Vertex& a, const Vertex& b) {
     if (!inFrame_ || curSeg_ < 0) return;
     Vertex* p = reserve(2);
@@ -957,8 +971,8 @@ void Renderer::endFrame() {
             VkPipeline p = getPipeline(c);
             if (!p) continue;
             if (p != bound) { f.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p); bound = p; lastKind = Kind(255); lastSeg = -2; lastTex = -1; }
-            if (c.kind == kLit || c.kind == kLitMesh) {
-                if (lastKind != kLit && lastKind != kLitMesh) f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 0, 1, &R.lightSet, 0, nullptr);
+            if (c.kind == kLit || c.kind == kLitMesh || c.kind == kWater) {
+                if (lastKind != kLit && lastKind != kLitMesh && lastKind != kWater) f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 0, 1, &R.lightSet, 0, nullptr);
                 if (c.texture != lastTex) {
                     f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 1, 1, &textures_[size_t(c.texture - 1)].set, 0, nullptr);
                     lastTex = c.texture;

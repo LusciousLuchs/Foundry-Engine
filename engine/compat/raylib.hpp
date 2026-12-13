@@ -251,6 +251,8 @@ void DrawGrid(int slices, float spacing);
 void DrawMesh(Mesh mesh, Material material, Matrix transform);
 void DrawMeshInstanced(Mesh mesh, Material material, const Matrix* transforms, int instances);
 void DrawMeshInstancedTinted(Mesh mesh, Material material, const Matrix* transforms, const Color* tints, int instances);   // Foundry: a colour per instance
+void DrawWater(Vector3 center, float radius, Vector2 worldOffset, float time, Color deep);   // Foundry: open water with world-anchored waves
+void DrawWaterMesh(Mesh mesh, Matrix transform, Vector2 worldOffset, float time);          // Foundry: a mesh as water (colours = water, alpha = opacity)
 
 // ---- models (raylib API). LoadModel reads .obj, .gltf and .glb; glTF node transforms are baked into the meshes,
 // one mesh per primitive. Use LoadNodeModel below to keep the node tree. ----

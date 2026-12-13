@@ -115,6 +115,9 @@ public:
     void setTextureWrap(int id, int wrap);                      // raylib TEXTURE_WRAP_*
     // ---- GPU-resident meshes (vertices stay on the GPU between frames) ----
     // Static meshes live in device-local memory; dynamic ones keep one host-visible copy per frame in flight.
+    // Open water (water.frag) as a triangle list: u, v = world x / z in metres (wrapped every 3600 m),
+    // nx = time in seconds, colour = deep water. Lit by the sun, sky and fog; casts no shadow.
+    void water(const Vertex* v, uint32_t n);
     int createMesh(const Vertex* v, uint32_t n, bool dynamic);                      // id > 0
     void updateMeshAttribute(int id, int attrib, const void* data, size_t bytes, size_t byteOffset);   // raylib attrib: 0 pos, 1 uv, 2 normal, 3 colour
     void destroyMesh(int id);                                                       // freed once the GPU is done with it
@@ -166,7 +169,7 @@ private:
         bool vpOn = false;
         int vp[4]{0, 0, 0, 0};
     };
-    enum Kind : uint8_t { kLit = 0, kUi = 1, kCustom = 2, kSprite = 3, kLitMesh = 4, kClearDepth = 5 };
+    enum Kind : uint8_t { kLit = 0, kUi = 1, kCustom = 2, kSprite = 3, kLitMesh = 4, kClearDepth = 5, kWater = 6 };
     struct Cmd {
         Kind kind; Topo topo; State st;
         bool overlay = false;
@@ -218,7 +221,7 @@ private:
     VkPipelineLayout litLayout_ = nullptr, uiLayout_ = nullptr, customLayout_ = nullptr, shadowLayout_ = nullptr, spriteLayout_ = nullptr;
     float xf2_[6]{1, 0, 0, 1, 0, 0};
     bool xf2On_ = false;
-    VkShaderModule mods_[9]{};      // lit.vert lit.frag ui.vert ui.frag shadow.vert sprite.vert sprite.frag litmesh.vert shadow_inst.vert
+    VkShaderModule mods_[10]{};     // lit.vert lit.frag ui.vert ui.frag shadow.vert sprite.vert sprite.frag litmesh.vert shadow_inst.vert water.frag
     VkPipeline shadowPipe_ = nullptr, shadowInstPipe_ = nullptr;
     std::unordered_map<uint64_t, VkPipeline> pipes_;
     rhi::vk::Image shadow_;
