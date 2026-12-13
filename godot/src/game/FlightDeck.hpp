@@ -51,6 +51,7 @@ private:
     int frame_ = 0, shotFrame_ = -1;
     godot::String shotPath_;
     bool quitAfterShot_ = false;
+    bool fixedCam_ = false; pac::V3 fixedEye_{}, fixedAt_{};   // --camera x,y,z,tx,ty,tz (sim metres): a still view for checks
 };
 
 }  // namespace fd

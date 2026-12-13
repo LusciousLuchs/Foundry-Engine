@@ -10,6 +10,7 @@
 
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/directional_light3d.hpp>
+#include <godot_cpp/classes/mesh.hpp>
 #include <godot_cpp/classes/immediate_mesh.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/multi_mesh.hpp>
@@ -47,7 +48,22 @@ struct ShipView {
     godot::Node3D* root = nullptr;
     std::vector<godot::Node3D*> wires;
     godot::Node3D* barrier = nullptr;
+    std::vector<godot::Node3D*> turrets;           // main-battery gunhouses, trained by the simulation
+    std::vector<godot::Transform3D> turretRest;
+    int8_t dark = -1;
 };
+
+// A truck, tank, gun emplacement or building on an island (infantry are drawn as multimeshes instead).
+struct UnitView {
+    godot::Node3D* root = nullptr;
+    godot::Node3D* turret = nullptr;
+    godot::Transform3D turretRest;
+    int8_t dark = -1; bool flattened = false;
+};
+
+// An island: the terrain (with the jungle canopy as a raised surface, as the simulation treats it), the lagoon and
+// reef tint, palms and jungle crowns in tiles that fade out with distance, the revetments.
+struct IslandView { godot::Node3D* root = nullptr; };
 
 struct DebrisView { godot::Node3D* root = nullptr; pac::Type type{}; int part = -1; };
 
@@ -72,6 +88,11 @@ private:
     AircraftView makeAircraftView(pac::Type t);
     void poseAircraft(AircraftView& v, const pac::Aircraft& a, bool fromCockpit);
     ShipView makeShipView(const pac::Ship& s);
+    // islands and the war on them (Land.cpp)
+    void loadLandAssets();
+    IslandView makeIslandView(const pac::Island& isl);
+    UnitView makeUnitView(const pac::GroundUnit& u);
+    void syncLand(const pac::World& w);
     void dynamicGeometry(const pac::World& w, float time);
     void clouds(float time);
 
@@ -81,7 +102,14 @@ private:
     godot::MeshInstance3D* ocean_ = nullptr;
     godot::Ref<godot::StandardMaterial3D> oceanMat_;
     godot::Ref<godot::PackedScene> acScenes_[int(pac::Type::COUNT)];
-    godot::Ref<godot::PackedScene> shipScenes_[4];
+    godot::Ref<godot::PackedScene> shipScenes_[int(pac::ShipClass::COUNT)];
+    godot::Ref<godot::PackedScene> unitScenes_[int(pac::UnitType::COUNT)];
+    godot::Ref<godot::Mesh> soldierMesh_[4];       // Marine, Marine prone, IJA, IJA prone
+    godot::Ref<godot::Mesh> palmMesh_, revetMesh_, crownMesh_;
+    godot::Ref<godot::StandardMaterial3D> terrainMat_, canopyMat_, reefMat_, crownMat_;
+    godot::Ref<godot::MultiMesh> soldierMM_[4];
+    std::vector<IslandView> islands_;
+    std::vector<UnitView> units_;
     std::vector<AircraftView> aircraft_;
     std::vector<ShipView> ships_;
     std::vector<DebrisView> debris_;

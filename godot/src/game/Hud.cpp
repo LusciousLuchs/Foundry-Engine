@@ -232,7 +232,7 @@ void labels(const World& w, const CameraState& cam, const Aircraft& me) {
     std::vector<Vector2> used;
     for (const auto& ap : w.aircraft) {
         const Aircraft& o = *ap;
-        if (o.id == me.id || o.status == Status::Sunk || o.pos.y < -2) continue;
+        if (o.id == me.id || o.status == Status::Sunk || o.pos.y < -2 || o.parked) continue;
         const float d = len(o.pos - cam.eye);
         if (d > 12000) continue;
         Vector2 p;
@@ -268,6 +268,17 @@ void labels(const World& w, const CameraState& cam, const Aircraft& me) {
         const Vector2 e{SW * 0.5f + std::cos(an) * (SW * 0.45f), SH * 0.5f + std::sin(an) * (SH * 0.4f)};
         H->disc(e, 4, rgba(200, 230, 255, 180));
         H->text(b, e.x + 6, e.y - 8, 10, c);
+    }
+    // islands, once out past their shores
+    for (const Island& isl : w.islands) {
+        const V3 ip{isl.center.x, 60, isl.center.z};
+        const float d = len(ip - cam.eye);
+        if (d < isl.half * 1.2f || d > 70000) continue;
+        Vector2 p;
+        if (!project(cam, {SW, SH}, ip, p)) continue;
+        const Color c = isl.owner == me.side ? rgba(190, 225, 190, 190) : rgba(240, 200, 150, 190);
+        char b[96]; std::snprintf(b, sizeof b, "%s (%s) %.1f nm", isl.name.c_str(), isl.owner == Nation::USN ? "US" : "Japanese", d / 1852.0f);
+        H->textC(b, p.x, p.y, 10, c);
     }
 }
 

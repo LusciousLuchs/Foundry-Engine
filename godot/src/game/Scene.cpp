@@ -211,12 +211,12 @@ void Scene::init(Node3D* parent) {
         acScenes_[t] = rl->load(path);
         if (acScenes_[t].is_null()) UtilityFunctions::push_error("Flight Deck: cannot load ", path);
     }
-    const char* shipFiles[4] = {"cv_usn", "cv_ijn", "dd_usn", "dd_ijn"};
-    for (int i = 0; i < 4; ++i) {
-        const String path = String("res://assets/models/") + shipFiles[i] + ".glb";
-        shipScenes_[i] = rl->load(path);
-        if (shipScenes_[i].is_null()) UtilityFunctions::push_error("Flight Deck: cannot load ", path);
+    for (int c = 0; c < int(ShipClass::COUNT); ++c) {
+        const String path = String("res://assets/models/") + shipClassDef(ShipClass(c)).key + ".glb";
+        shipScenes_[c] = rl->load(path);
+        if (shipScenes_[c].is_null()) UtilityFunctions::push_error("Flight Deck: cannot load ", path);
     }
+    loadLandAssets();
 
     // ---- sprites and per-frame geometry ----
     spriteLayer(root_, mmAlpha_, capAlpha_, false);
@@ -254,7 +254,10 @@ void Scene::clear() {
     for (auto& v : aircraft_) if (v.root) v.root->queue_free();
     for (auto& v : ships_) if (v.root) v.root->queue_free();
     for (auto& v : debris_) if (v.root) v.root->queue_free();
-    aircraft_.clear(); ships_.clear(); debris_.clear();
+    for (auto& v : islands_) if (v.root) v.root->queue_free();
+    for (auto& v : units_) if (v.root) v.root->queue_free();
+    aircraft_.clear(); ships_.clear(); debris_.clear(); islands_.clear(); units_.clear();
+    for (auto& mm : soldierMM_) if (mm.is_valid()) mm->set_visible_instance_count(0);
     puffs_.clear(); emitTimer_.clear();
 }
 
@@ -345,6 +348,7 @@ void Scene::poseAircraft(AircraftView& v, const Aircraft& a, bool fromCockpit) {
         }
         if (p == P_ENGINE) dark += a.eng.fire * 0.4f + (a.smokeOil ? 0.12f : 0);
         if (a.status == Status::Crashed || a.status == Status::Sunk || a.status == Status::Ditched) dark += 0.3f;
+        if (a.wreck) dark += 0.55f;
         const int lvl = std::clamp(int(dark * 10 + 0.5f), 0, 7);
         if (v.dark[size_t(i)] == lvl) continue;
         v.dark[size_t(i)] = int8_t(lvl);
@@ -354,13 +358,18 @@ void Scene::poseAircraft(AircraftView& v, const Aircraft& a, bool fromCockpit) {
 
 ShipView Scene::makeShipView(const Ship& s) {
     ShipView v;
-    const int k = (s.carrier ? 0 : 2) + (s.side == Nation::IJN ? 1 : 0);
+    const int k = int(s.cls);
     if (shipScenes_[k].is_null()) { v.root = memnew(Node3D); root_->add_child(v.root); return v; }
     v.root = Object::cast_to<Node3D>(shipScenes_[k]->instantiate());
     root_->add_child(v.root);
     for (size_t i = 0; i < s.wires.size(); ++i)
         v.wires.push_back(Object::cast_to<Node3D>(v.root->find_child(String("Wire") + String::num_int64(int64_t(i)), true, false)));
     v.barrier = Object::cast_to<Node3D>(v.root->find_child("Barrier", true, false));
+    for (size_t i = 0; i < s.turrets.size(); ++i) {
+        auto* t = Object::cast_to<Node3D>(v.root->find_child(String("Turret") + String::num_int64(int64_t(i)), true, false));
+        v.turrets.push_back(t);
+        v.turretRest.push_back(t ? t->get_transform() : Transform3D());
+    }
     return v;
 }
 
@@ -583,6 +592,19 @@ void Scene::dynamicGeometry(const World& w, float time) {
             triU(p0 - r * w0, p1 + r * w1, p1 - r * w1, c0, c1, c1);
         }
     }
+    for (const auto& c : w.craters) {   // bomb and shell craters: scorched earth fading to the rim
+        if (len(c.pos - O_) > 5000) continue;
+        const int N = 10;
+        const Color in = rgba(40, 33, 26, 225), out = rgba(95, 80, 58, 0);
+        const V3 ctr{c.pos.x, w.groundHeight(c.pos.x, c.pos.z) + 0.35f, c.pos.z};
+        if (ctr.y < 0.2f) continue;
+        for (int k = 0; k < N; ++k) {
+            const float a0 = 2 * kPi * float(k) / N, a1 = 2 * kPi * float(k + 1) / N;
+            V3 e0 = c.pos + V3{std::cos(a0), 0, std::sin(a0)} * (c.r * 1.6f), e1 = c.pos + V3{std::cos(a1), 0, std::sin(a1)} * (c.r * 1.6f);
+            e0.y = w.groundHeight(e0.x, e0.z) + 0.35f; e1.y = w.groundHeight(e1.x, e1.z) + 0.35f;
+            triU(ctr, e0, e1, in, out, out);
+        }
+    }
     if (!fx.empty()) {
         imFx_->surface_begin(Mesh::PRIMITIVE_TRIANGLES, fxMat_);
         for (const V& v : fx) { imFx_->surface_set_color(v.c); imFx_->surface_add_vertex(v.p); }
@@ -764,11 +786,18 @@ void Scene::sync(const World& w, const CameraState& cam, float time) {
         for (const auto& ap : w.aircraft) if (ap->trappedWire >= 0 && ap->carrierId == int(i)) engaged = ap->trappedWire;
         for (size_t k = 0; k < v.wires.size(); ++k) if (v.wires[k]) v.wires[k]->set_visible(int(k) != engaged);
         if (v.barrier) v.barrier->set_visible(s.barrierUp);
+        // the gunhouses were built trained on their arc centre; local X is the training axis (up)
+        for (size_t k = 0; k < v.turrets.size() && k < s.turrets.size(); ++k)
+            if (v.turrets[k]) v.turrets[k]->set_transform(rotX(v.turretRest[k], -(s.turrets[k].train - s.turrets[k].arcCenter)));
+        const int lvl = s.sinking ? 5 : s.integrity < 0.5f ? 2 : 0;
+        if (lvl != v.dark) { v.dark = int8_t(lvl); setOverlay(v.root, lvl > 0 ? Ref<Material>(darkMat_[lvl]) : Ref<Material>(), true); }
         // the IJN carriers' deck landing lights
         if (s.side == Nation::IJN && s.carrier && len(s.pos - O_) < 8000)
             for (const LandingLight& L : s.landingLights)
                 addPuff(s.toWorld(L.local), 0.9f, L.red ? Color(1.0f, 0.25f, 0.15f, 0.9f) : Color(0.3f, 1.0f, 0.4f, 0.9f), true);
     }
+
+    syncLand(w);
 
     // aircraft
     while (aircraft_.size() < w.aircraft.size()) aircraft_.push_back(makeAircraftView(w.aircraft[aircraft_.size()]->def->type));
@@ -849,6 +878,37 @@ void Scene::sync(const World& w, const CameraState& cam, float time) {
             if (e.kind == FxKind::TorpedoHit && t < 0.3f) addPuff(e.pos + V3{0, 3, 0}, e.size * 1.5f, rgba(255, 200, 120, int(255 * (1 - t / 0.3f))), true);
             break;
         }
+        case FxKind::ShellSplash: {   // a shell's fall of shot: a tall white column, the bigger the gun the taller
+            const float h = e.size * 2.6f * std::sin(std::min(1.0f, t * 1.4f) * kPi * 0.5f) * (1 - t * 0.35f);
+            addColumn(V3{e.pos.x, 0, e.pos.z}, std::max(h, 0.5f), e.size * 0.6f, rgba(236, 240, 244, int(225 * (1 - t))));
+            break;
+        }
+        case FxKind::Dust:   // bullet strikes and shell bursts kicking up coral and earth
+            addPuff(e.pos + V3{0, e.size * 0.8f * t, 0}, e.size * (0.4f + 1.1f * std::sqrt(t)), rgba(170, 150, 118, int(190 * (1 - t))), false);
+            break;
+        case FxKind::GroundBlast: {   // a bomb on land: the flash, a column of earth and coral, black smoke
+            if (t < 0.12f) addPuff(e.pos + V3{0, e.size * 0.3f, 0}, e.size * 0.9f, rgba(255, 210, 130, int(255 * (1 - t / 0.12f))), true);
+            const float h = e.size * 2.2f * std::sin(std::min(1.0f, t * 2.0f) * kPi * 0.5f);
+            addColumn(e.pos, std::max(h, 0.5f), e.size * 0.55f, rgba(120, 100, 76, int(220 * (1 - t))));
+            addPuff(e.pos + V3{0, h * 0.8f, 0}, e.size * (0.6f + 0.9f * t), rgba(60, 52, 44, int(200 * (1 - t))), false);
+            break;
+        }
+        case FxKind::GunFlash:   // a ship's or a gun pit's muzzle blast: flame, then a brown cordite cloud
+            if (t < 0.35f) addPuff(e.pos, e.size * (0.6f + t), rgba(255, 200, 110, int(255 * (1 - t / 0.35f))), true);
+            addPuff(e.pos + e.vel * e.age, e.size * (0.5f + 1.2f * t), rgba(120, 108, 92, int(150 * (1 - t))), false);
+            break;
+        case FxKind::Sanshiki: {   // the Type 3 incendiary shell: a white burst and burning streamers falling in a cone
+            if (t < 0.15f) addPuff(e.pos, e.size * 0.5f, rgba(255, 240, 200, int(255 * (1 - t / 0.15f))), true);
+            addPuff(e.pos + e.vel * e.age, e.size * (0.3f + 0.4f * t), rgba(225, 222, 215, int(180 * (1 - t))), false);
+            if (t < 0.7f)
+                for (int k = 0; k < 10; ++k) {
+                    const float a = float(k) * 0.628f + e.pos.x * 0.01f;
+                    const V3 dir = norm(norm(e.vel) + V3{std::cos(a), -0.4f, std::sin(a)} * 0.7f);
+                    const V3 tip = e.pos + dir * (e.size * 0.9f * std::sqrt(t / 0.7f)) + V3{0, -4.9f * e.age * e.age, 0};
+                    addStreak(tip, tip - dir * (e.size * 0.25f), 0.6f, rgba(255, 170, 70, int(230 * (1 - t / 0.7f))), true);
+                }
+            break;
+        }
         }
     }
     for (const Projectile& p : w.bullets) {
@@ -861,6 +921,12 @@ void Scene::sync(const World& w, const CameraState& cam, float time) {
         Color c = p.side == Nation::USN ? rgba(255, 120, 60, 235) : rgba(255, 235, 170, 235);
         if (p.kind == A_BOFORS || p.kind == A_OERLIKON) c = rgba(255, 95, 70, 235);
         addStreak(p.pos, b, std::max(0.07f, d * 0.0011f), c, true);
+    }
+    for (const Shell& sh : w.shells) {   // naval and AA shells in flight: a faint dark streak
+        if (!sh.alive) continue;
+        const float d = len(sh.pos - O_);
+        if (d > 7000) continue;
+        addStreak(sh.pos, sh.pos - sh.vel * 0.025f, std::max(0.1f, d * 0.0009f) * (sh.caliber > 300 ? 1.8f : 1.0f), rgba(50, 46, 42, 150), false);
     }
     for (const auto& ap : w.aircraft) {
         const Aircraft& a = *ap;

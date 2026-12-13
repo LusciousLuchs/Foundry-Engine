@@ -111,6 +111,10 @@ void FlightDeck::_ready() {
         else if (a == "--shot" && hasNext) shotPath_ = args[++i];
         else if (a == "--shot-frame" && hasNext) shotFrame_ = int(args[++i].to_int());
         else if (a == "--quit-after-shot") quitAfterShot_ = true;
+        else if (a == "--camera" && hasNext) {
+            const PackedFloat64Array f = args[++i].split_floats(",");
+            if (f.size() == 6) { fixedCam_ = true; fixedEye_ = {float(f[0]), float(f[1]), float(f[2])}; fixedAt_ = {float(f[3]), float(f[4]), float(f[5])}; }
+        }
         else if (a == "--autopilot") autopilot = true;
         else if (a == "--damage") damage = true;
         else if (a == "--help-overlay") help = true;
@@ -335,6 +339,10 @@ void FlightDeck::_process(double delta) {
     p.right = Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_RIGHT);
     p.left = Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_LEFT) && g.mode != Mode::Menu;
     updateCamera(g.cam, g.w, hs.paused ? 0.0f : frameDt, p);
+    if (fixedCam_) {
+        g.cam.eye = fixedEye_; g.cam.fwd = norm(fixedAt_ - fixedEye_);
+        g.cam.up = norm(cross(cross(g.cam.fwd, V3{0, 1, 0}), g.cam.fwd)); g.cam.fovy = 50;
+    }
     scene_.sync(g.w, g.cam, g.w.time);
     hs.inCloud = scene_.inCloud();
     audio_.update(g.w, g.cam, frameDt, hs.paused || g.mode == Mode::Menu);
