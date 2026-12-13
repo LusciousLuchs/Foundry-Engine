@@ -288,6 +288,7 @@ const char* GetNodeModelAnimationName(const NodeModel* model, int index);
 float GetNodeModelAnimationLength(const NodeModel* model, int index);   // seconds
 void ApplyNodeModelAnimation(NodeModel* model, int index, float time, bool loop);   // sets the animated nodes' transforms
 void DrawNodeModel(const NodeModel* model, Matrix transform, Color tint);
+void DrawNodeSubtree(const NodeModel* model, int node, Matrix transform, Color tint);   // one node and its children only (e.g. a piece shot off)
 // Many copies in the current pose: one instanced draw per mesh primitive.
 void DrawNodeModelInstanced(const NodeModel* model, const Matrix* transforms, int count, Color tint);
 

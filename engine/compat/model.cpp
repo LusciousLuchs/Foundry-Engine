@@ -421,4 +421,25 @@ void DrawNodeModelInstanced(const NodeModel* m, const Matrix* transforms, int co
 }
 void DrawNodeModel(const NodeModel* m, Matrix transform, Color tint) { DrawNodeModelInstanced(m, &transform, 1, tint); }
 
+void DrawNodeSubtree(const NodeModel* m, int node, Matrix transform, Color tint) {
+    if (!m || node < 0 || size_t(node) >= m->visible.size() || !internal::ready()) return;
+    const std::vector<Mat4> world = m->gltf.worldMatrices(&m->local);
+    std::vector<char> shown(m->visible.size(), 0);
+    for (size_t n = 0; n < shown.size(); ++n)   // in the subtree, and nothing hidden between it and `node`
+        for (int a = int(n); a >= 0; a = m->gltf.nodes[size_t(a)].parent) {
+            if (!m->visible[size_t(a)]) break;
+            if (a == node) { shown[n] = 1; break; }
+        }
+    const Mat4 base = withModelTransform(transform);
+    for (const NodeModel::Part& p : m->parts) {
+        if (!shown[size_t(p.node)]) continue;
+        const NodeModel::Mat& mat = m->mats[size_t(p.material)];
+        const Color nt = m->tint[size_t(p.node)];
+        const float tf[4] = {mat.color[0] * tint.r / 255.0f * nt.r / 255.0f, mat.color[1] * tint.g / 255.0f * nt.g / 255.0f,
+                             mat.color[2] * tint.b / 255.0f * nt.b / 255.0f, mat.color[3] * tint.a / 255.0f * nt.a / 255.0f};
+        const render::Instance in = instance(scene::mul(base, world[size_t(p.node)]), tf);
+        internal::renderer().drawLitMesh(p.mesh, &in, 1, mat.texture, mat.cull);
+    }
+}
+
 } // namespace foundry::compat
