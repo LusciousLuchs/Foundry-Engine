@@ -28,7 +28,7 @@ target_link_libraries(fscene PRIVATE foundry_scene)
 
 
 if(WIN32)
-  add_library(foundry_platform STATIC engine/platform/Window_win32.cpp)
+  add_library(foundry_platform STATIC engine/platform/Window_win32.cpp engine/platform/Gamepad_win32.cpp)
   target_link_libraries(foundry_platform PUBLIC foundry_core)
 
   # Khronos Vulkan headers are vendored (Apache-2.0 / MIT); the loader is vulkan-1.dll at runtime.

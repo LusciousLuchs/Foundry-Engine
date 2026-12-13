@@ -1,4 +1,5 @@
 #include "platform/Window.hpp"
+#include "platform/Gamepad.hpp"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -186,6 +187,7 @@ void Window::pollEvents() {
         dx_ = mx_ - lastMx_; dy_ = my_ - lastMy_;
     }
     lastMx_ = mx_; lastMy_ = my_;
+    pollGamepads();
 }
 
 int Window::popKey() {

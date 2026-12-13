@@ -32,6 +32,23 @@ int main() {
         CHECK(!GetRayCollisionTriangle({{2, 5, 2}, {0, -1, 0}}, {0, 0, 0}, {0, 0, 1}, {1, 0, 0}).hit);
         CHECK(GetColor(0xFF8000FFu).g == 0x80);
     }
+    {   // XInput report -> raylib gamepad state
+        using namespace foundry::platform;
+        GamepadState s0;
+        XInputReport r{0x1000 | 0x0001 | 0x0100, 255, 10, 32767, 32767, -32768, 0};   // A, d-pad up, LB; LT full, RT light
+        GamepadState s1 = nextGamepadState(s0, true, r);
+        CHECK(s1.connected && s1.down[GAMEPAD_BUTTON_RIGHT_FACE_DOWN] && s1.pressed[GAMEPAD_BUTTON_RIGHT_FACE_DOWN]);
+        CHECK(s1.down[GAMEPAD_BUTTON_LEFT_FACE_UP] && s1.down[GAMEPAD_BUTTON_LEFT_TRIGGER_1] && !s1.down[GAMEPAD_BUTTON_RIGHT_FACE_UP]);
+        CHECK(s1.down[GAMEPAD_BUTTON_LEFT_TRIGGER_2] && !s1.down[GAMEPAD_BUTTON_RIGHT_TRIGGER_2]);
+        CHECK(s1.axis[GAMEPAD_AXIS_LEFT_X] == 1.0f && s1.axis[GAMEPAD_AXIS_LEFT_Y] == -1.0f && s1.axis[GAMEPAD_AXIS_RIGHT_X] == -1.0f);
+        CHECK(s1.axis[GAMEPAD_AXIS_LEFT_TRIGGER] == 1.0f && s1.axis[GAMEPAD_AXIS_RIGHT_TRIGGER] < -0.9f);
+        r.buttons = 0x0001;   // A released, d-pad up held
+        GamepadState s2 = nextGamepadState(s1, true, r);
+        CHECK(s2.released[GAMEPAD_BUTTON_RIGHT_FACE_DOWN] && !s2.down[GAMEPAD_BUTTON_RIGHT_FACE_DOWN]);
+        CHECK(s2.down[GAMEPAD_BUTTON_LEFT_FACE_UP] && !s2.pressed[GAMEPAD_BUTTON_LEFT_FACE_UP]);
+        GamepadState s3 = nextGamepadState(s2, false, r);   // unplugged: everything released, triggers at rest
+        CHECK(!s3.connected && s3.released[GAMEPAD_BUTTON_LEFT_FACE_UP] && s3.axis[GAMEPAD_AXIS_LEFT_TRIGGER] == -1.0f);
+    }
     std::printf(failures ? "%d failure(s)\n" : "all tests passed\n", failures);
     return failures;
 }

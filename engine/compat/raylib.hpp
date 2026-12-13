@@ -6,6 +6,7 @@
 // Mesh/Material/DrawMesh and the GenMesh* helpers. Not yet: text, textures,
 // shaders (see docs/ARCHITECTURE.md porting checklist).
 #include "compat/raymath.hpp"
+#include "platform/Gamepad.hpp"
 #include "platform/Window.hpp"
 #include <cstdarg>
 #include <cstdlib>
@@ -144,6 +145,18 @@ bool IsKeyReleased(int key);
 bool IsKeyPressedRepeat(int key);   // OS auto-repeat only (raylib semantics)
 int GetCharPressed();               // next typed character, 0 when the queue is empty
 bool IsMouseButtonDown(int b);
+// gamepads (XInput, up to 4; GAMEPAD_* numbers as in raylib). Sticks have raylib's 0.1 dead zone; triggers rest at -1.
+bool IsGamepadAvailable(int gamepad);
+const char* GetGamepadName(int gamepad);
+bool IsGamepadButtonPressed(int gamepad, int button);
+bool IsGamepadButtonDown(int gamepad, int button);
+bool IsGamepadButtonReleased(int gamepad, int button);
+bool IsGamepadButtonUp(int gamepad, int button);
+int GetGamepadButtonPressed();
+int GetGamepadAxisCount(int gamepad);
+float GetGamepadAxisMovement(int gamepad, int axis);
+int SetGamepadMappings(const char* mappings);   // accepted and ignored (XInput pads need no mappings)
+void SetGamepadVibration(int gamepad, float leftMotor, float rightMotor, float duration);
 bool IsMouseButtonPressed(int b);
 bool IsMouseButtonReleased(int b);
 Vector2 GetMousePosition();

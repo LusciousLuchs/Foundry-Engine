@@ -267,6 +267,23 @@ bool IsKeyReleased(int k) { return S().win.isKeyReleased(k); }
 bool IsKeyPressedRepeat(int k) { return S().win.isKeyRepeated(k); }
 int GetCharPressed() { return int(S().win.popChar()); }
 bool IsMouseButtonDown(int b) { return S().win.isMouseDown(b); }
+static bool padButton(int b) { return b > 0 && b < platform::kGamepadButtons; }
+bool IsGamepadAvailable(int g) { return platform::gamepad(g).connected; }
+const char* GetGamepadName(int g) { return platform::gamepadName(g); }
+bool IsGamepadButtonPressed(int g, int b) { return padButton(b) && platform::gamepad(g).pressed[b]; }
+bool IsGamepadButtonDown(int g, int b) { return padButton(b) && platform::gamepad(g).down[b]; }
+bool IsGamepadButtonReleased(int g, int b) { return padButton(b) && platform::gamepad(g).released[b]; }
+bool IsGamepadButtonUp(int g, int b) { return padButton(b) && !platform::gamepad(g).down[b]; }
+int GetGamepadButtonPressed() { return platform::lastGamepadButtonPressed(); }
+int GetGamepadAxisCount(int g) { return platform::gamepad(g).connected ? platform::kGamepadAxes : 0; }
+float GetGamepadAxisMovement(int g, int axis) {
+    if (axis < 0 || axis >= platform::kGamepadAxes) return 0.0f;
+    const bool trigger = axis == platform::GAMEPAD_AXIS_LEFT_TRIGGER || axis == platform::GAMEPAD_AXIS_RIGHT_TRIGGER;
+    const float v = platform::gamepad(g).axis[axis], rest = trigger ? -1.0f : 0.0f;
+    return std::fabs(v - rest) > 0.1f ? v : rest;   // raylib's dead zone
+}
+int SetGamepadMappings(const char*) { return 0; }
+void SetGamepadVibration(int g, float l, float r, float d) { platform::setGamepadVibration(g, l, r, d); }
 bool IsMouseButtonPressed(int b) { return S().win.isMousePressed(b); }
 bool IsMouseButtonReleased(int b) { return S().win.isMouseReleased(b); }
 Vector2 GetMousePosition() { return {S().win.mouseX(), S().win.mouseY()}; }

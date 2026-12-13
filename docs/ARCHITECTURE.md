@@ -10,7 +10,7 @@ OpenGL backend and no abstraction layer over graphics APIs. A machine without a 
 Lightweight, fast, good lighting, Vulkan only.
 
 ## Layers (as built)
-    platform/   Win32 window, input, monitors, clipboard
+    platform/   Win32 window, input, gamepads (XInput), monitors, clipboard
     rhi/vulkan/ Vulkan 1.3 context: instance, device, swapchain, MSAA, frame sync, buffers/images
     render/     Renderer: ordered command list, pipeline cache, shaders, textures, render targets, GPU meshes,
                 sun shadow map, lights
@@ -57,6 +57,9 @@ borderless window, size/position/min size, topmost, resizable, vsync via present
 `DecompressData`, and audio (raylib's own `raudio.c` compiled from the raylib source directory).
 
 Known differences from raylib:
+- Gamepads are XInput (up to four Xbox-layout pads; under Proton, Steam Input/SDL present other controllers this way).
+  `SetGamepadMappings` is accepted and ignored, `GetGamepadName` is generic, and a vibration `duration` of 0 lasts
+  until the next call. The XInput DLL is loaded at run time, so a machine without it simply has no pads.
 - Fullscreen is a borderless window over the monitor, not an exclusive video mode.
 - `BeginTextureMode` must be called between `BeginDrawing` and `EndDrawing` (the renderer records per frame).
 - `UpdateMeshBuffer` works on dynamic, non-indexed meshes (what the game uses); static meshes are immutable.
