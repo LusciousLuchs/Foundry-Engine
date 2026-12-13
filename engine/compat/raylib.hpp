@@ -482,4 +482,13 @@ const char* GetFileNameWithoutExt(const char* filePath);
 unsigned char* DecompressData(const unsigned char* compData, int compDataSize, int* dataSize);   // DEFLATE (raylib: C linkage)
 }
 
-#include "compat/audio.hpp"   // raylib's audio API (needs the foundry_audio library: configure with -DFOUNDRY_RAYLIB_DIR=...)
+// raylib's audio API. With FOUNDRY_RAYLIB_DIR set it is raylib's own raudio.c (all of it); without, Foundry's native
+// WinMM backend provides the device and AudioStream calls (FOUNDRY_NATIVE_AUDIO), but not Sound, Wave or Music.
+#include "compat/audio.hpp"
+#ifdef FOUNDRY_NATIVE_AUDIO
+namespace foundry::compat {
+struct AudioStream;
+// Foundry extension: frames queued on a stream and not yet played (for keeping a steady, short queue).
+int GetAudioStreamQueuedFrames(AudioStream stream);
+}
+#endif

@@ -64,7 +64,11 @@ Known differences from raylib:
 - `BeginTextureMode` must be called between `BeginDrawing` and `EndDrawing` (the renderer records per frame).
 - `UpdateMeshBuffer` works on dynamic, non-indexed meshes (what the game uses); static meshes are immutable.
 - Only `texture0` is bound for custom shaders. `FLAG_MSAA_4X_HINT` gives 4x MSAA on the window pass (render targets are single-sampled).
-- Audio needs `-DFOUNDRY_RAYLIB_DIR=<raylib/src>` (the engine builds `raudio.c` from there); sound output itself is untested here.
+- Audio: with `-DFOUNDRY_RAYLIB_DIR=<raylib/src>` the engine builds raylib's own `raudio.c` (the whole audio API).
+  Without it, a native WinMM backend (`compat/audio_winmm.cpp`, `FOUNDRY_NATIVE_AUDIO`) provides the device and
+  `AudioStream` calls (push and callback streams, resampling, volume/pitch/pan, processors) plus the extension
+  `GetAudioStreamQueuedFrames`; `Sound`, `Wave` and `Music` still need raudio. Set `FOUNDRY_AUDIO_CAPTURE=<file.wav>`
+  to mix into a file in real time instead of a sound card (how `compat_tests` checks the mixer under Wine).
 
 ## Measured performance (CPU cost of submitting a draw; GPU time not included)
 `examples/bench_drawmesh.cpp`, Release build, per `DrawMesh` call (Wine, lavapipe):

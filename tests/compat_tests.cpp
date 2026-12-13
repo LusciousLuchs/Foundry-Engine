@@ -9,6 +9,12 @@
 #include <cstring>
 #include <string>
 #include <cmath>
+#include <cstdlib>
+#include <vector>
+#include <algorithm>
+#include <cstdint>
+
+extern "C" __declspec(dllimport) void __stdcall Sleep(unsigned long ms);   // not <windows.h>: its names clash with raylib's
 
 #include "compat_test_data.inc"
 #undef PlaySound   // (windows.h, pulled in by the renderer header, defines a PlaySound macro)
@@ -133,6 +139,55 @@ int main() {
         }
         UnloadWave(w);
         CloseAudioDevice();
+    }
+#endif
+#ifdef FOUNDRY_NATIVE_AUDIO
+    {   // the native backend: a 441 Hz tone pushed to a 22.05 kHz mono stream comes out of the mixer (captured to a
+        // file, as there may be no sound card) at 44.1 kHz stereo, at the right pitch and level
+        const char* path = "compat_audio_capture.wav";
+        _putenv_s("FOUNDRY_AUDIO_CAPTURE", path);
+        InitAudioDevice();
+        CHECK(IsAudioDeviceReady());
+        SetAudioStreamBufferSizeDefault(8192);
+        AudioStream st = LoadAudioStream(22050, 16, 1);
+        CHECK(IsAudioStreamValid(st) && IsAudioStreamProcessed(st));
+        static short tone[11025];
+        for (int i = 0; i < 11025; ++i) tone[i] = short(16000 * std::sin(2 * 3.14159265 * 441.0 * i / 22050.0));
+        UpdateAudioStream(st, tone, 11025);
+        CHECK(GetAudioStreamQueuedFrames(st) == 11025);
+        SetAudioStreamVolume(st, 0.5f);
+        PlayAudioStream(st);
+        CHECK(IsAudioStreamPlaying(st));
+        Sleep(800);
+        CHECK(GetAudioStreamQueuedFrames(st) == 0);
+        UnloadAudioStream(st);
+        CloseAudioDevice();
+        _putenv_s("FOUNDRY_AUDIO_CAPTURE", "");
+        FILE* f = std::fopen(path, "rb");
+        CHECK(f != nullptr);
+        if (f) {
+            std::vector<unsigned char> d;
+            unsigned char buf[4096]; size_t n;
+            while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) d.insert(d.end(), buf, buf + n);
+            std::fclose(f);
+            std::remove(path);
+            CHECK(d.size() > 44 && std::memcmp(d.data(), "RIFF", 4) == 0 && std::memcmp(d.data() + 36, "data", 4) == 0);
+            const uint32_t bytes = d.size() > 44 ? uint32_t(d[40] | d[41] << 8 | d[42] << 16 | uint32_t(d[43]) << 24) : 0;
+            CHECK(bytes == d.size() - 44 && bytes / 4 >= 22050);   // at least the half second of tone
+            const short* pcm = reinterpret_cast<const short*>(d.data() + 44);
+            int crossings = 0, loud = 0; double peak = 0;
+            for (uint32_t i = 1; i < bytes / 4; ++i) {
+                const short l = pcm[2 * i], r = pcm[2 * i + 1], lp = pcm[2 * i - 2];
+                if (l != r) { loud = -1000000; break; }                      // mono reaches both sides alike
+                if (std::abs(l) > 2000) ++loud;
+                if ((lp < 0) != (l < 0)) ++crossings;
+                peak = std::max(peak, double(std::abs(l)));
+            }
+            const double secs = loud / 44100.0;
+            std::printf("audio capture: %.2f s of tone, peak %.0f, %d crossings\n", secs, peak, crossings);
+            CHECK(loud > 15000 && peak > 7000 && peak < 9000);               // volume 0.5 of 16000
+            CHECK(std::abs(crossings - 441) < 30);                           // 441 Hz for 0.5 s: ~441 sign changes
+        }
     }
 #endif
     std::printf(failures ? "%d failure(s)\n" : "compat tests passed\n", failures);
