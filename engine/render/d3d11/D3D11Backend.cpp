@@ -3,6 +3,7 @@
 #include "render/Backend.hpp"
 #include "render/BuiltinShaders.hpp"
 #include "render/Renderer.hpp"
+#include "render/d3d/Com.hpp"
 #include "render/d3d/ShaderCompiler.hpp"
 #include <windows.h>
 #include <d3d11.h>
@@ -16,22 +17,7 @@
 namespace foundry::render {
 namespace {
 
-template <class T> class Com {
-public:
-    Com() = default;
-    Com(const Com&) = delete;
-    Com& operator=(const Com&) = delete;
-    Com(Com&& o) noexcept : p_(o.p_) { o.p_ = nullptr; }
-    Com& operator=(Com&& o) noexcept { if (this != &o) { reset(); p_ = o.p_; o.p_ = nullptr; } return *this; }
-    ~Com() { reset(); }
-    void reset() { if (p_) { p_->Release(); p_ = nullptr; } }
-    T* get() const { return p_; }
-    T* operator->() const { return p_; }
-    T** put() { reset(); return &p_; }
-    explicit operator bool() const { return p_ != nullptr; }
-private:
-    T* p_ = nullptr;
-};
+using d3d::Com;
 
 constexpr UINT kShadowRes = 2048;
 constexpr uint32_t kVertBytes = 40u << 20, kUboBytes = 8u << 20, kCustomCb = 4096;
