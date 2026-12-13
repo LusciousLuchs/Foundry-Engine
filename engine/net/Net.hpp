@@ -8,7 +8,9 @@
 //   each frame: host.update(now);  NetEvent e; while (host.poll(e)) { ... }
 //   host.send(peer, Channel::Reliable, bytes);   host.broadcast(Channel::Unreliable, bytes);
 //
-// Messages are limited to kMaxMessage bytes (they must fit one UDP datagram, no fragmentation).
+// Unreliable messages are limited to kMaxMessage bytes (one datagram). Reliable messages may be up to
+// NetHost::maxMessageSize (16 MB by default): larger ones are fragmented and reassembled transparently, and a peer
+// with queued data sends several packets per update within NetHost::maxSendRate bytes/second.
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -21,7 +23,7 @@
 namespace foundry::net {
 
 constexpr size_t kMaxPacket = 1200;
-constexpr size_t kMaxMessage = 1000;
+constexpr size_t kMaxMessage = 1000;          // unreliable limit; also the reliable fragment size
 using Bytes = std::vector<uint8_t>;
 
 struct Address {
@@ -103,13 +105,18 @@ private:
 enum class Channel : uint8_t { Unreliable = 0, Reliable = 1 };
 class Connection {
 public:
-    void queue(Channel c, const Bytes& msg);
+    void queue(Channel c, const Bytes& msg);   // msg up to kMaxMessage + 1 bytes
     // Builds the next datagram body (header + messages). Always returns a packet (it doubles as keep-alive/ack).
     Bytes buildPacket(double now);
     // Processes a datagram body made by buildPacket(); delivered messages are appended in order (reliable ones exactly once).
-    bool onPacket(const uint8_t* d, size_t n, double now, std::vector<Bytes>& delivered);
+    // `channels` (optional) receives the channel of each delivered message.
+    bool onPacket(const uint8_t* d, size_t n, double now, std::vector<Bytes>& delivered, std::vector<Channel>* channels = nullptr);
     double rtt() const { return rtt_; }
     size_t pendingReliable() const { return reliableOut_.size(); }
+    size_t pendingReliableBytes() const;
+    // True if buildPacket() would carry messages now (unsent unreliable data, or reliable data due for (re)sending).
+    bool hasDataToSend(double now) const;
+    static constexpr uint16_t kReliableWindow = 1024;   // max reliable messages in flight (receiver buffers 2048)
     uint64_t packetsSent = 0, packetsReceived = 0;
 private:
     struct OutMsg { uint16_t id; Bytes data; double lastSent = -1; };
@@ -135,14 +142,19 @@ public:
     int maxPeers = 16;
     double timeout = 5.0;          // seconds of silence before a peer is dropped
     double sendInterval = 1.0 / 30.0;
+    double maxSendRate = 2.0 * 1024 * 1024;   // bytes/second per peer when there is a backlog
+    size_t maxMessageSize = 16u << 20;        // reliable messages above this are refused (send) or dropped (receive)
 
     void listen() { listening_ = true; }
     void connect(const Address& server);
     void disconnect(int peer = -1);                  // -1 = everyone (client: the server)
     void update(double now);                         // pump the network
     bool poll(NetEvent& out) { if (events_.empty()) return false; out = std::move(events_.front()); events_.pop_front(); return true; }
+    // Unreliable: up to kMaxMessage bytes. Reliable: up to maxMessageSize, fragmented as needed, delivered whole.
     bool send(int peer, Channel c, const Bytes& data);
     void broadcast(Channel c, const Bytes& data);
+    size_t pendingBytes(int peer) const;   // reliable bytes not yet acknowledged (e.g. join-state progress)
+    uint64_t bytesSent = 0, bytesReceived = 0;
     bool connected() const { return state_ == State::Connected; }   // client only
     int peerCount() const { int n = 0; for (auto& kv : peers_) n += kv.second.connected; return n; }
     std::vector<int> peers() const { std::vector<int> v; for (auto& kv : peers_) if (kv.second.connected) v.push_back(kv.first); return v; }
@@ -151,7 +163,13 @@ public:
 
 private:
     enum class State { Idle, Connecting, Connected };
-    struct Peer { Address addr; uint32_t token = 0, salt = 0; Connection conn; double lastRecv = 0, lastSend = 0; bool connected = false; };
+    struct Peer {
+        Address addr; uint32_t token = 0, salt = 0; Connection conn; double lastRecv = 0, lastSend = 0; bool connected = false;
+        Bytes assembling;          // reliable fragments received so far
+        bool assemblingBad = false;
+        int recvSinceSend = 0;
+        double tokens = 0, lastTokenTime = -1;
+    };
     void handle(const Address& from, const Bytes& pkt, double now);
     void drop(int peerId, const std::string& reason, bool notifyRemote);
     Transport& tr_; Role role_; std::mt19937 rng_;

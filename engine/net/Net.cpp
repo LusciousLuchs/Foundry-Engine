@@ -137,7 +137,7 @@ void SimNetwork::deliver(const Address& from, const Address& to, const uint8_t* 
 
 // ------------------------------------------------------------------ Connection
 void Connection::queue(Channel c, const Bytes& msg) {
-    if (msg.size() > kMaxMessage) return;
+    if (msg.size() > kMaxMessage + 1) return;
     if (c == Channel::Reliable) reliableOut_.push_back({nextRelId_++, msg, -1});
     else { unreliableOut_.push_back(msg); while (unreliableOut_.size() > 64) unreliableOut_.pop_front(); }
 }
@@ -152,7 +152,9 @@ Bytes Connection::buildPacket(double now) {
     int count = 0; size_t used = 0;
     SentInfo& si = sent_[seq % 256]; si = {}; si.seq = seq; si.used = true; si.time = now;
     const double resend = std::max(rtt_ * 1.5, 0.08);
+    const uint16_t oldest = reliableOut_.empty() ? 0 : reliableOut_.front().id;
     for (OutMsg& m : reliableOut_) {
+        if (uint16_t(m.id - oldest) >= kReliableWindow) break;
         if (m.lastSent >= 0 && now - m.lastSent < resend) continue;
         size_t need = 5 + m.data.size();
         if (used + need > kBodyBudget || count >= 255) break;
@@ -171,7 +173,24 @@ Bytes Connection::buildPacket(double now) {
     return w.data;
 }
 
-bool Connection::onPacket(const uint8_t* d, size_t n, double now, std::vector<Bytes>& delivered) {
+size_t Connection::pendingReliableBytes() const {
+    size_t n = 0;
+    for (const OutMsg& m : reliableOut_) n += m.data.size();
+    return n;
+}
+
+bool Connection::hasDataToSend(double now) const {
+    if (!unreliableOut_.empty()) return true;
+    const double resend = std::max(rtt_ * 1.5, 0.08);
+    const uint16_t oldest = reliableOut_.empty() ? 0 : reliableOut_.front().id;
+    for (const OutMsg& m : reliableOut_) {
+        if (uint16_t(m.id - oldest) >= kReliableWindow) break;
+        if (m.lastSent < 0 || now - m.lastSent >= resend) return true;
+    }
+    return false;
+}
+
+bool Connection::onPacket(const uint8_t* d, size_t n, double now, std::vector<Bytes>& delivered, std::vector<Channel>* channels) {
     Reader r(d, n);
     uint16_t seq = r.u16(), ack = r.u16(); uint32_t bits = r.u32(); int count = r.u8();
     if (!r.ok() || seq == 0) return false;
@@ -199,11 +218,15 @@ bool Connection::onPacket(const uint8_t* d, size_t n, double now, std::vector<By
         uint8_t flags = r.u8(); uint16_t id = (flags & 1) ? r.u16() : 0; uint16_t len = r.u16();
         if (!r.ok() || len > r.left()) return true;
         Bytes m(len); for (uint16_t k = 0; k < len; ++k) m[k] = r.u8();
-        if (!(flags & 1)) { delivered.push_back(std::move(m)); continue; }
+        if (!(flags & 1)) { delivered.push_back(std::move(m)); if (channels) channels->push_back(Channel::Unreliable); continue; }
         int16_t dd = sdiff(id, nextDeliver_);
         if (dd == 0) {
             delivered.push_back(std::move(m)); ++nextDeliver_;
-            for (auto it = relIn_.find(nextDeliver_); it != relIn_.end(); it = relIn_.find(nextDeliver_)) { delivered.push_back(std::move(it->second)); relIn_.erase(it); ++nextDeliver_; }
+            if (channels) channels->push_back(Channel::Reliable);
+            for (auto it = relIn_.find(nextDeliver_); it != relIn_.end(); it = relIn_.find(nextDeliver_)) {
+                delivered.push_back(std::move(it->second)); relIn_.erase(it); ++nextDeliver_;
+                if (channels) channels->push_back(Channel::Reliable);
+            }
         } else if (dd > 0 && dd < 2048) relIn_[id] = std::move(m);
     }
     return true;
@@ -214,11 +237,31 @@ void NetHost::connect(const Address& server) {
     role_ = Client; serverAddr_ = server; state_ = State::Connecting; clientSalt_ = uint32_t(rng_()); lastConnectSend_ = -1; connectStart_ = -1;
 }
 
+// Every message carries a 1-byte frame header: 0 = whole message, 1 = fragment (more follow), 2 = last fragment.
+// Reliable delivery is ordered, so a message's fragments arrive back to back.
+namespace { enum : uint8_t { kWhole = 0, kFragment = 1, kLastFragment = 2 }; }
+
 bool NetHost::send(int peer, Channel c, const Bytes& data) {
     auto it = peers_.find(peer);
-    if (it == peers_.end() || !it->second.connected || data.size() > kMaxMessage) return false;
-    it->second.conn.queue(c, data);
+    if (it == peers_.end() || !it->second.connected) return false;
+    if (data.size() <= kMaxMessage) {
+        Bytes m; m.reserve(data.size() + 1); m.push_back(kWhole); m.insert(m.end(), data.begin(), data.end());
+        it->second.conn.queue(c, m);
+        return true;
+    }
+    if (c != Channel::Reliable || data.size() > maxMessageSize) return false;
+    for (size_t at = 0; at < data.size(); at += kMaxMessage) {
+        size_t n = std::min(kMaxMessage, data.size() - at);
+        Bytes m; m.reserve(n + 1);
+        m.push_back(at + n == data.size() ? kLastFragment : kFragment);
+        m.insert(m.end(), data.begin() + ptrdiff_t(at), data.begin() + ptrdiff_t(at + n));
+        it->second.conn.queue(c, m);
+    }
     return true;
+}
+size_t NetHost::pendingBytes(int peer) const {
+    auto it = peers_.find(peer);
+    return it == peers_.end() ? 0 : it->second.conn.pendingReliableBytes();
 }
 void NetHost::broadcast(Channel c, const Bytes& data) { for (auto& kv : peers_) if (kv.second.connected) send(kv.first, c, data); }
 
@@ -273,15 +316,35 @@ void NetHost::handle(const Address& from, const Bytes& pkt, double now) {
         Peer& p = peers_[id];
         if (type == kDisconnect) { drop(id, "disconnected by remote", false); return; }
         std::vector<Bytes> msgs;
+        std::vector<Channel> chans;
         p.lastRecv = now;
-        if (!p.conn.onPacket(pkt.data() + 5, pkt.size() - 5, now, msgs)) return;
-        for (Bytes& m : msgs) events_.push_back({NetEventType::Message, id, Channel::Reliable, std::move(m), {}});
+        if (!p.conn.onPacket(pkt.data() + 5, pkt.size() - 5, now, msgs, &chans)) return;
+        ++p.recvSinceSend;
+        for (size_t i = 0; i < msgs.size(); ++i) {
+            Bytes& m = msgs[i];
+            if (m.empty()) continue;
+            const uint8_t frame = m[0];
+            if (frame == kWhole) {
+                m.erase(m.begin());
+                events_.push_back({NetEventType::Message, id, chans[i], std::move(m), {}});
+            } else if (chans[i] == Channel::Reliable && (frame == kFragment || frame == kLastFragment)) {
+                if (!p.assemblingBad) {
+                    if (p.assembling.size() + m.size() - 1 > maxMessageSize) { p.assemblingBad = true; p.assembling.clear(); p.assembling.shrink_to_fit(); }
+                    else p.assembling.insert(p.assembling.end(), m.begin() + 1, m.end());
+                }
+                if (frame == kLastFragment) {
+                    if (!p.assemblingBad) events_.push_back({NetEventType::Message, id, Channel::Reliable, std::move(p.assembling), {}});
+                    p.assembling = Bytes{};
+                    p.assemblingBad = false;
+                }
+            }
+        }
     }
 }
 
 void NetHost::update(double now) {
     Address from; Bytes pkt;
-    while (tr_.recv(from, pkt)) handle(from, pkt, now);
+    while (tr_.recv(from, pkt)) { bytesReceived += pkt.size(); handle(from, pkt, now); }
     if (role_ == Client && state_ == State::Connecting) {
         if (connectStart_ < 0) connectStart_ = now;
         if (now - connectStart_ > timeout) { state_ = State::Idle; events_.push_back({NetEventType::Disconnected, 0, Channel::Reliable, {}, "connect timeout"}); }
@@ -291,13 +354,23 @@ void NetHost::update(double now) {
     for (auto& kv : peers_) {
         Peer& p = kv.second;
         if (now - p.lastRecv > timeout) { timedOut.push_back(kv.first); continue; }
-        if (now - p.lastSend >= sendInterval) {
+        // token bucket for bursts beyond the regular tick packet
+        if (p.lastTokenTime < 0) p.lastTokenTime = now;
+        p.tokens = std::min(p.tokens + (now - p.lastTokenTime) * maxSendRate, maxSendRate * 0.1 + double(kMaxPacket));
+        p.lastTokenTime = now;
+        auto sendOne = [&] {
             Writer w; w.u8(kData); w.u32(p.token);
             Bytes body = p.conn.buildPacket(now);
             w.data.insert(w.data.end(), body.begin(), body.end());
             tr_.send(p.addr, w.data.data(), w.data.size());
+            bytesSent += w.data.size();
+            p.tokens -= double(w.data.size());
             p.lastSend = now;
-        }
+            p.recvSinceSend = 0;
+        };
+        // the regular packet (keep-alive + acks), or an early one when lots arrived (keeps the sender's acks fresh)
+        if (now - p.lastSend >= sendInterval || p.recvSinceSend >= 16) sendOne();
+        for (int burst = 0; burst < 4096 && p.tokens >= double(kMaxPacket) && p.conn.hasDataToSend(now); ++burst) sendOne();
     }
     for (int id : timedOut) drop(id, "timed out", false);
 }
