@@ -30,14 +30,16 @@ import bpy, math, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 GLB = os.path.join(HERE, "export", "glb")
 OBJ = os.path.join(HERE, "export", "obj")
+OBJ_LOD = os.path.join(HERE, "export", "obj_lod")  # same parts without stud logos, for distant bricks
 RENDERS = os.path.join(HERE, "renders")
-for d in (GLB, OBJ, RENDERS):
+for d in (GLB, OBJ, OBJ_LOD, RENDERS):
     os.makedirs(d, exist_ok=True)
 
 PITCH, PLATE, GAP = 8.0, 3.2, 0.1
 STUD_R, STUD_H = 2.4, 1.7
 WALL, TOP = 1.2, 1.0
 TUBE_OUT, TUBE_IN, PIN_R = 3.255, 2.4, 1.6
+LOGO_SIZE, LOGO_H = 1.8, 0.12  # raised lettering on each stud
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -66,6 +68,8 @@ socket("Studs X", 'NodeSocketInt', 2, 1, 48)
 socket("Studs Y", 'NodeSocketInt', 4, 1, 48)
 socket("Height (plates)", 'NodeSocketInt', 3, 1, 36)
 socket("Studs on top", 'NodeSocketBool', True)
+socket("Logo on studs", 'NodeSocketBool', True)
+socket("Logo text", 'NodeSocketString', "OAB")
 socket("Slope rows", 'NodeSocketInt', 0, 0, 47)
 socket("Slope lip", 'NodeSocketFloat', 1.7, 0.5, 20.0)
 socket("Material", 'NodeSocketMaterial')
@@ -193,10 +197,27 @@ body = minus(outer, cavity)
 
 # studs on the rows that are not sloped
 rows = M('SUBTRACT', Y, S)
+# the logo: text -> filled outline -> raised LOGO_H, centred on the stud top, reading from the front
+txt = N('GeometryNodeStringToCurves', align_x='CENTER', align_y='MIDDLE')
+put(txt.inputs['String'], I['Logo text'])
+put(txt.inputs['Size'], LOGO_SIZE)
+realized = N('GeometryNodeRealizeInstances')
+links.new(txt.outputs['Curve Instances'], realized.inputs['Geometry'])
+res = N('GeometryNodeSetSplineResolution')
+links.new(realized.outputs['Geometry'], res.inputs['Geometry'])
+put(res.inputs['Resolution'], 2)  # keeps the letters light: two points per curve segment
+fill = N('GeometryNodeFillCurve', mode='TRIANGLES')
+links.new(res.outputs['Geometry'], fill.inputs['Curve'])
+ext = N('GeometryNodeExtrudeMesh', mode='FACES')
+links.new(fill.outputs['Mesh'], ext.inputs['Mesh'])
+links.new(xyz(z=1.0), ext.inputs['Offset'])  # must be linked: unlinked, it falls back to the face normal
+put(ext.inputs['Offset Scale'], LOGO_H)
+logo = move(ext.outputs['Mesh'], xyz(z=STUD_H / 2))
+stud = switch(I['Logo on studs'], cyl(STUD_R, STUD_H, 32), join(cyl(STUD_R, STUD_H, 32), logo))
 studs = instance(
     move(grid(M('MULTIPLY', M('SUBTRACT', X, 1), PITCH), M('MULTIPLY', M('SUBTRACT', rows, 1), PITCH), X, rows),
          xyz(0.0, M('MULTIPLY', S, PITCH / 2), M('ADD', H, STUD_H / 2))),
-    cyl(STUD_R, STUD_H, 32), I['Studs on top'])
+    stud, I['Studs on top'])
 
 # underside: tubes between studs on 2-wide parts, pins on 1-wide parts, nothing on 1x1
 ux, uy = M('MAXIMUM', M('SUBTRACT', X, 1), 1), M('MAXIMUM', M('SUBTRACT', Y, 1), 1)
@@ -309,6 +330,15 @@ for o in CATALOG:
     bpy.ops.wm.obj_export(filepath=os.path.join(OBJ, f"{o.name}.obj"), export_selected_objects=True,
                           apply_modifiers=True, global_scale=0.001, forward_axis='NEGATIVE_Z', up_axis='Y',
                           export_materials=False, export_uv=False)
+    logo_id = next(i.identifier for i in ng.interface.items_tree if getattr(i, 'name', '') == "Logo on studs")
+    o.modifiers["Brick"][logo_id] = False
+    o.data.update()
+    bpy.context.view_layer.update()
+    bpy.ops.wm.obj_export(filepath=os.path.join(OBJ_LOD, f"{o.name}.obj"), export_selected_objects=True,
+                          apply_modifiers=True, global_scale=0.001, forward_axis='NEGATIVE_Z', up_axis='Y',
+                          export_materials=False, export_uv=False)
+    o.modifiers["Brick"][logo_id] = True
+    o.data.update()
     o.location = keep
 bpy.context.view_layer.update()
 
@@ -372,4 +402,15 @@ cam.rotation_euler = (c - cam.location).to_track_quat('-Z', 'Y').to_euler()
 cam.data.type, cam.data.lens = 'PERSP', 50
 scene.render.resolution_x, scene.render.resolution_y = 1400, 900
 scene.render.filepath = os.path.join(RENDERS, "underside.png")
+bpy.ops.render.render(write_still=True)
+
+# stud logo close-up
+cam.data.type, cam.data.lens = 'PERSP', 60
+logo_part = bpy.data.objects["brick_2x2"]
+logo_part.location = (500, 0, 0)
+c = Vector((500, 0, 10.5))
+cam.location = c + Vector((10, -38, 30))
+cam.rotation_euler = (c - cam.location).to_track_quat('-Z', 'Y').to_euler()
+scene.render.resolution_x, scene.render.resolution_y = 1400, 1000
+scene.render.filepath = os.path.join(RENDERS, "stud_logo.png")
 bpy.ops.render.render(write_still=True)
