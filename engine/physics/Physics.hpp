@@ -54,6 +54,18 @@ struct Quat {
     }
 };
 
+// Double-precision position (large worlds: JoltWorld bodies, ECS transforms).
+struct DV3 {
+    double x = 0, y = 0, z = 0;
+    DV3() = default;
+    DV3(double x_, double y_, double z_) : x(x_), y(y_), z(z_) {}
+    DV3(V3 v) : x(v.x), y(v.y), z(v.z) {}
+    DV3 operator+(DV3 o) const { return {x + o.x, y + o.y, z + o.z}; }
+    DV3 operator-(DV3 o) const { return {x - o.x, y - o.y, z - o.z}; }
+    DV3 operator+(V3 o) const { return {x + o.x, y + o.y, z + o.z}; }
+    V3 toFloat() const { return {float(x), float(y), float(z)}; }
+};
+
 enum class ShapeType { Sphere, Box, Plane };
 enum class BodyType { Static, Dynamic, Kinematic };
 
