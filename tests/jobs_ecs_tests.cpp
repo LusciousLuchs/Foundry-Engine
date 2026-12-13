@@ -95,6 +95,12 @@ int main() {
         ecs::gatherInstances(reg, {100, 0, 0}, batches);
         CHECK(batches.size() == 3 && batches[0].count() + batches[1].count() + batches[2].count() == 200);
         CHECK(batches[0].matrices[12] < -90.0f && batches[0].matrices[15] == 1.0f);
+        CHECK(batches[0].materials.size() == size_t(batches[0].count()) * 4 && batches[0].materials[3] == 0);
+        {
+            uint8_t m[4];
+            ecs::pbr(m, 0.5f, 1.0f, 4.0f, true);
+            CHECK(m[0] == 128 && m[1] == 255 && m[2] == 128 && m[3] == 3);
+        }
         reg.get<ecs::Renderable>(boxes[0]).visible = false;
         ecs::gatherInstances(reg, {}, batches);
         CHECK(batches.size() == 3 && batches[0].count() + batches[1].count() + batches[2].count() == 199);

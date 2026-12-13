@@ -145,9 +145,13 @@ Mesh buildMesh(const GltfPrimitive& p, bool skinned, MeshInfo& mi) {
 Material materialFor(const scene::GltfMaterial& gm) {
     Material mat = LoadMaterialDefault();
     auto c = [](float f) { return (unsigned char)std::clamp(f * 255.0f + 0.5f, 0.0f, 255.0f); };
-    mat.maps[MATERIAL_MAP_ALBEDO].color = {c(gm.baseColor[0]), c(gm.baseColor[1]), c(gm.baseColor[2]), c(gm.baseColor[3])};
+    auto srgb = [&](float f) { return c(std::pow(std::clamp(f, 0.0f, 1.0f), 1.0f / 2.2f)); };   // glTF factors are linear
+    mat.maps[MATERIAL_MAP_ALBEDO].color = {srgb(gm.baseColor[0]), srgb(gm.baseColor[1]), srgb(gm.baseColor[2]), c(gm.baseColor[3])};
     mat.maps[MATERIAL_MAP_METALNESS].value = gm.metallic;
-    mat.params[2] = gm.roughness;
+    mat.maps[MATERIAL_MAP_ROUGHNESS].value = gm.roughness;
+    mat.metallic = gm.metallic;
+    mat.roughness = std::max(gm.roughness, 0.02f);
+    mat.emissive = std::max({gm.emissive[0], gm.emissive[1], gm.emissive[2]}) * gm.emissiveStrength;
     return mat;
 }
 
@@ -379,7 +383,7 @@ void DrawModelEx(Model model, Vector3 position, Vector3 axis, float angle, Vecto
             Material m2 = mat; MaterialMap map{};
             if (mat.maps) { map = mat.maps[MATERIAL_MAP_ALBEDO]; map.color = c; m2.maps = &map; }
             DrawMesh(model.meshes[i], m2, t);
-        } else internal::drawMeshUV(model.meshes[i], t, c, tex);
+        } else internal::drawMeshUV(model.meshes[i], t, c, tex, &mat);
     }
 }
 

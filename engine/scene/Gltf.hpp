@@ -16,6 +16,8 @@ struct GltfMaterial {
     std::string name;
     float baseColor[4] = {1, 1, 1, 1};
     float metallic = 1, roughness = 1;
+    float emissive[3] = {0, 0, 0};
+    float emissiveStrength = 1;              // KHR_materials_emissive_strength
     int baseColorImage = -1;                 // index into GltfModel::images, or -1
     bool doubleSided = false;
 };

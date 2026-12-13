@@ -40,8 +40,15 @@ enum { TEXTURE_FILTER_POINT = 0, TEXTURE_FILTER_BILINEAR, TEXTURE_FILTER_TRILINE
 enum { TEXTURE_WRAP_REPEAT = 0, TEXTURE_WRAP_CLAMP, TEXTURE_WRAP_MIRROR_REPEAT, TEXTURE_WRAP_MIRROR_CLAMP };
 enum { BLEND_ALPHA = 0, BLEND_ADDITIVE, BLEND_MULTIPLIED, BLEND_ADD_COLORS, BLEND_SUBTRACT_COLORS, BLEND_ALPHA_PREMULTIPLY, BLEND_CUSTOM };
 struct MaterialMap { Texture2D texture; Color color; float value; };
-struct Material { Shader shader; MaterialMap* maps; float params[4]; };
-enum { MATERIAL_MAP_ALBEDO = 0, MATERIAL_MAP_DIFFUSE = 0, MATERIAL_MAP_METALNESS = 1, MATERIAL_MAP_NORMAL = 2 };
+// Foundry extension: roughness / metallic / emissive / water drive the built-in PBR shader (all zero = renderer
+// defaults; see SetMaterialPBR). params[0], params[1]: world units per texture repeat for textured DrawMesh.
+struct Material {
+    Shader shader; MaterialMap* maps; float params[4];
+    float roughness = 0, metallic = 0, emissive = 0;
+    bool water = false;
+};
+enum { MATERIAL_MAP_ALBEDO = 0, MATERIAL_MAP_DIFFUSE = 0, MATERIAL_MAP_METALNESS = 1, MATERIAL_MAP_NORMAL = 2, MATERIAL_MAP_ROUGHNESS = 3,
+       MATERIAL_MAP_OCCLUSION = 4, MATERIAL_MAP_EMISSION = 5, MATERIAL_MAP_HEIGHT = 6 };
 
 struct Mesh {
     int vertexCount, triangleCount;
@@ -239,6 +246,10 @@ void DrawMesh(Mesh mesh, Material material, Matrix transform);
 // The material's albedo colour tints every instance; DrawMeshInstancedColors adds a per-instance colour.
 void DrawMeshInstanced(Mesh mesh, Material material, const Matrix* transforms, int instances);
 void DrawMeshInstancedColors(Mesh mesh, Material material, const Matrix* transforms, const Color* colors, int instances);
+// Foundry: also per-instance PBR bytes (4 each: roughness, metallic, emissive/8, flags bit0 = use, bit1 = water).
+// Raw column-major float matrices (ecs::InstanceBatch layout), no raylib Matrix conversion.
+void DrawMeshInstancedRaw(Mesh mesh, Material material, const float* matrices16, const unsigned char* colors4,
+                          const unsigned char* materials4, int instances);
 
 Mesh GenMeshPlane(float width, float length, int resX, int resZ);
 Mesh GenMeshCube(float width, float height, float length);
@@ -444,6 +455,8 @@ Rectangle GetCollisionRec(Rectangle a, Rectangle b);    // overlap rectangle (ze
 // ---- colour helpers ----
 inline Color Fade(Color c, float alpha) { alpha = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha; return {c.r, c.g, c.b, (unsigned char)(255.0f * alpha)}; }
 inline Color ColorAlpha(Color c, float alpha) { return Fade(c, alpha); }
+Color ColorFromHSV(float hue, float saturation, float value);   // hue in degrees
+void DrawFPS(int x, int y);
 inline Color ColorLerp(Color a, Color b, float t) {
     t = t < 0 ? 0 : t > 1 ? 1 : t;
     auto m = [&](unsigned char x, unsigned char y) { return (unsigned char)(float(x) + (float(y) - float(x)) * t); };
@@ -464,7 +477,20 @@ void SetSunLight(Vector3 direction, Color color, float intensity);
 void SetAmbientLight(Color sky, Color ground);
 void SetShadowBounds(Vector3 center, float radius);   // sun shadow map covers this sphere
 void EnableShadows(bool enabled);
-bool AddPointLight(Vector3 position, float range, Color color, float intensity);   // per frame
+bool AddPointLight(Vector3 position, float range, Color color, float intensity);   // per frame; up to 1024 (clustered past 16)
+// Cascaded sun shadows that follow the camera (2..4 cascades out to maxDistance); count <= 1 = the SetShadowBounds sphere.
+void SetShadowCascades(int count, float maxDistance);
+// Procedural sky behind the scene (replaces the clear colour); also feeds fog colour and reflections.
+void SetSky(bool enabled, Color zenith, Color horizon, Color ground);
+// Exponential distance fog toward the sky colour. density per metre (0 = off); heightFalloff > 0 thins it with altitude.
+void SetFog(float density, float startDistance, float maxOpacity, float heightFalloff);
+// PBR parameters for the built-in lit shader. roughness 0..1 (0 = default), metallic 0..1, emissive = glow in multiples
+// of the albedo (0..8 for instanced draws).
+void SetDefaultMaterialPBR(float roughness, float metallic);                 // for draws without a material
+void SetMaterialPBR(Material* material, float roughness, float metallic, float emissive);
+void SetMaterialWater(Material* material, bool water);                       // animated waves, Fresnel sky reflection
+void SetDrawMaterial(float roughness, float metallic, float emissive, bool water);   // DrawCube, DrawSphere, ... until reset
+void ResetDrawMaterial();
 
 } // namespace foundry::compat
 

@@ -414,10 +414,25 @@ static void drawMeshCustom(const Mesh& m, const Material& mat, Matrix t) {
     s.rend.drawCustom(int(mat.shader.id), verts.data(), uint32_t(verts.size()), render::Topo::Triangles, u, tex);
 }
 
+namespace {
+// Applies a material's PBR values to the renderer for the duration of one draw (no-op for an all-default material).
+struct MaterialScope {
+    float saved[4];
+    bool on;
+    explicit MaterialScope(const Material* m) : on(m && (m->roughness > 0 || m->metallic > 0 || m->emissive > 0 || m->water)) {
+        if (!on) return;
+        S().rend.materialState(saved);
+        S().rend.setMaterial(m->roughness, m->metallic, m->emissive, m->water);
+    }
+    ~MaterialScope() { if (on) S().rend.restoreMaterial(saved); }
+};
+}
+
 void DrawMesh(Mesh m, Material mat, Matrix t) {
     if (!m.vertices || m.vertexCount <= 0) return;
     if (S().xformActive) t = MatrixMultiply(t, S().transform);   // rlMultMatrixf: the model transform comes after the per-draw one
     if (mat.shader.id != 0) { drawMeshCustom(m, mat, t); return; }
+    MaterialScope scope(&mat);
     Color tint = (mat.maps ? mat.maps[MATERIAL_MAP_ALBEDO].color : WHITE);
     // Uploaded mesh with normals, untextured: draw the GPU copy (one instance) instead of transforming on the CPU.
     // Same shading as below; culling stays off like the CPU path.
@@ -486,6 +501,7 @@ void DrawMeshInstancedColors(Mesh m, Material mat, const Matrix* ts, const Color
             Material mi = mat;
             MaterialMap map{};
             if (cols && mat.maps) { map = mat.maps[MATERIAL_MAP_ALBEDO]; map.color = cols[i]; mi.maps = &map; }   // only the albedo map is read
+            else if (cols) { map.color = cols[i]; mi.maps = &map; }
             DrawMesh(m, mi, ts[i]);
         }
         return;
@@ -502,19 +518,27 @@ void DrawMeshInstancedColors(Mesh m, Material mat, const Matrix* ts, const Color
         cc[size_t(i) * 4 + 0] = uint8_t(c.r * tint.r / 255); cc[size_t(i) * 4 + 1] = uint8_t(c.g * tint.g / 255);
         cc[size_t(i) * 4 + 2] = uint8_t(c.b * tint.b / 255); cc[size_t(i) * 4 + 3] = uint8_t(c.a * tint.a / 255);
     }
+    MaterialScope scope(&mat);
     s.rend.drawMeshInstanced(int(m.vaoId), xf.data(), cc.data(), uint32_t(n));
 }
 void DrawMeshInstanced(Mesh m, Material mat, const Matrix* ts, int n) { DrawMeshInstancedColors(m, mat, ts, nullptr, n); }
+void DrawMeshInstancedRaw(Mesh m, Material mat, const float* xf, const unsigned char* cols, const unsigned char* mats, int n) {
+    if (!xf || n <= 0 || !m.vaoId || mat.shader.id != 0 || !S().in3D) return;   // GPU meshes on the built-in lit path only
+    MaterialScope scope(&mat);
+    S().rend.drawMeshInstanced(int(m.vaoId), xf, cols, uint32_t(n), mats);
+}
 
 // Model drawing: an uploaded mesh with its own UVs (glTF), optionally textured. Same culling as DrawMesh.
-void internal::drawMeshUV(const Mesh& m, Matrix t, Color tint, unsigned tex) {
+void internal::drawMeshUV(const Mesh& m, Matrix t, Color tint, unsigned tex, const Material* pbr) {
     State& s = S();
     if (!m.vaoId || !m.normals || !s.in3D) {
         MaterialMap map{}; map.color = tint; map.texture.id = tex;
         Material mat{}; mat.maps = &map;
+        if (pbr) { mat.roughness = pbr->roughness; mat.metallic = pbr->metallic; mat.emissive = pbr->emissive; mat.water = pbr->water; }
         DrawMesh(m, mat, t);
         return;
     }
+    MaterialScope scope(pbr);
     if (s.xformActive) t = MatrixMultiply(t, s.transform);
     float xf[16];
     toFloats(t, xf);
@@ -671,6 +695,19 @@ void DrawRectangleGradientH(int x, int y, int w, int h, Color left, Color right)
     auto& r = S().rend; float x0 = float(x), y0 = float(y), x1 = float(x + w), y1 = float(y + h);
     r.tri2D(V2(x0, y0, left), V2(x1, y0, right), V2(x1, y1, right));
     r.tri2D(V2(x0, y0, left), V2(x1, y1, right), V2(x0, y1, left));
+}
+Color ColorFromHSV(float h, float s, float v) {
+    auto k = [&](float n) {
+        float kk = std::fmod(n + h / 60.0f, 6.0f);
+        float t = std::max(0.0f, std::min({kk, 4.0f - kk, 1.0f}));
+        return (unsigned char)((v - v * s * t) * 255.0f + 0.5f);
+    };
+    return {k(5), k(3), k(1), 255};
+}
+void DrawFPS(int x, int y) {
+    const int fps = GetFPS();
+    const Color c = fps < 15 ? Color{230, 41, 55, 255} : fps < 30 ? Color{255, 161, 0, 255} : Color{0, 158, 47, 255};
+    DrawText(TextFormat("%2i FPS", fps), x, y, 20, c);
 }
 void DrawText(const char* text, int x, int y, int fontSize, Color c) {
     if (!text) return;
@@ -973,5 +1010,21 @@ bool AddPointLight(Vector3 p, float range, Color c, float k) {
     auto lin = [](unsigned char v) { return std::pow(v / 255.0f, 2.2f); };
     return S().rend.addPointLight(p.x, p.y, p.z, range, lin(c.r), lin(c.g), lin(c.b), k);
 }
+void SetShadowCascades(int count, float maxDistance) { S().rend.setShadowCascades(count, maxDistance); }
+void SetSky(bool on, Color zenith, Color horizon, Color ground) {
+    auto lin = [](Color c, float o[3]) { o[0] = std::pow(c.r / 255.0f, 2.2f); o[1] = std::pow(c.g / 255.0f, 2.2f); o[2] = std::pow(c.b / 255.0f, 2.2f); };
+    float z[3], h[3], g[3];
+    lin(zenith, z); lin(horizon, h); lin(ground, g);
+    S().rend.setSky(on, z, h, g);
+}
+void SetFog(float density, float start, float maxOpacity, float heightFalloff) { S().rend.setFog(density, start, maxOpacity, heightFalloff); }
+void SetDefaultMaterialPBR(float roughness, float metallic) { S().rend.setDefaultMaterial(std::clamp(roughness, 0.02f, 1.0f), std::clamp(metallic, 0.0f, 1.0f)); }
+void SetMaterialPBR(Material* m, float roughness, float metallic, float emissive) {
+    if (!m) return;
+    m->roughness = std::clamp(roughness, 0.0f, 1.0f); m->metallic = std::clamp(metallic, 0.0f, 1.0f); m->emissive = std::max(emissive, 0.0f);
+}
+void SetMaterialWater(Material* m, bool water) { if (m) m->water = water; }
+void SetDrawMaterial(float roughness, float metallic, float emissive, bool water) { S().rend.setMaterial(roughness, metallic, emissive, water); }
+void ResetDrawMaterial() { S().rend.clearMaterial(); }
 
 } // namespace foundry::compat

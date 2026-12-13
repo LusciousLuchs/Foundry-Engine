@@ -10,6 +10,7 @@
 //   ...
 //   world.step(dt); syncFromPhysics(reg, world);   // body poses -> Transform
 //   gatherInstances(reg, cameraOrigin, batches);   // camera-relative matrices grouped by mesh, for drawMeshInstanced
+//   rend.drawMeshInstanced(b.mesh, b.matrices.data(), b.colors.data(), b.count(), b.materials.data());
 //
 // Everything is plain EnTT, so games add their own components and views freely.
 #include "core/LargeWorld.hpp"
@@ -43,7 +44,14 @@ struct Renderable {          // drawn with instancing: `mesh` is a renderer mesh
     int mesh = 0;
     uint8_t color[4]{255, 255, 255, 255};
     bool visible = true;
+    uint8_t material[4]{0, 0, 0, 0};   // see pbr(): roughness, metallic, emissive, flags (all zero = renderer default)
 };
+
+// Per-instance PBR bytes for Renderable::material / Renderer::drawMeshInstanced. emissive 0..8 (multiples of albedo).
+inline void pbr(uint8_t out[4], float roughness, float metallic, float emissive = 0, bool water = false) {
+    auto u8 = [](float v) { return uint8_t((v < 0 ? 0 : v > 1 ? 1 : v) * 255.0f + 0.5f); };
+    out[0] = u8(roughness); out[1] = u8(metallic); out[2] = u8(emissive / 8.0f); out[3] = uint8_t(1 | (water ? 2 : 0));
+}
 
 struct Name { std::string value; };
 
@@ -113,6 +121,7 @@ struct InstanceBatch {
     int mesh = 0;
     std::vector<float> matrices;   // 16 floats per instance, column-major (raylib MatrixToFloatV / Renderer layout)
     std::vector<uint8_t> colors;   // 4 per instance
+    std::vector<uint8_t> materials;   // 4 per instance (Renderable::material)
     uint32_t count() const { return uint32_t(colors.size() / 4); }
 };
 
@@ -130,7 +139,7 @@ struct StaticRenderable : Renderable {};
 namespace detail {
 template <class R, class View>
 inline void gatherInto(View view, DV3 origin, std::vector<InstanceBatch>& batches) {
-    for (InstanceBatch& b : batches) { b.matrices.clear(); b.colors.clear(); }
+    for (InstanceBatch& b : batches) { b.matrices.clear(); b.colors.clear(); b.materials.clear(); }
     InstanceBatch* last = nullptr;
     for (auto [e, t, r] : view.each()) {
         if (!r.visible || r.mesh <= 0) continue;
@@ -142,6 +151,7 @@ inline void gatherInto(View view, DV3 origin, std::vector<InstanceBatch>& batche
         batch->matrices.resize(at + 16);
         modelMatrix(t, origin, &batch->matrices[at]);
         batch->colors.insert(batch->colors.end(), r.color, r.color + 4);
+        batch->materials.insert(batch->materials.end(), r.material, r.material + 4);
     }
 }
 } // namespace detail

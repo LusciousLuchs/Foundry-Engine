@@ -109,6 +109,8 @@ int main(int argc, char** argv) {
     Material mat = LoadMaterialDefault();
     Camera3D cam{{-6, 17, -27}, {3, 0, 1}, {0, 1, 0}, 55, CAMERA_PERSPECTIVE};
     SetShadowBounds({3, 0, 1}, 22.0f);
+    SetSky(true, {70, 120, 205, 255}, {190, 210, 235, 255}, {90, 85, 80, 255});
+    SetFog(0.004f, 40.0f, 0.7f, 0.0f);
     int frame = 0;
     while (!WindowShouldClose() && (maxFrames < 0 || frame < maxFrames)) {
         const float dt = 1.0f / 60.0f;
@@ -154,7 +156,9 @@ int main(int argc, char** argv) {
             DrawMesh(cube, mat, m);
         }
         mat.maps[MATERIAL_MAP_ALBEDO].color = {220, 60, 40, 255};
+        SetDrawMaterial(0.3f, 0.6f, 0.0f, false);   // metallic paint
         DrawMesh(cube, mat, MatrixMultiply(MatrixScale(1.8f, 0.6f, 4.0f), toMatrix(w.position(car), w.rotation(car), O)));
+        ResetDrawMaterial();
         mat.maps[MATERIAL_MAP_ALBEDO].color = {40, 40, 45, 255};
         for (int i = 0; i < 4; ++i) {
             ph::DV3 p; ph::Quat q; w.wheelTransform(veh, i, p, q);
@@ -162,7 +166,10 @@ int main(int argc, char** argv) {
         }
         mat.maps[MATERIAL_MAP_ALBEDO].color = {250, 250, 250, 255};
         DrawMesh(cube, mat, MatrixMultiply(MatrixScale(3.0f, 0.08f, 1.2f), toMatrix(w.position(glider), w.rotation(glider), O)));
-        DrawCube({poolC.x, water - 0.45f, poolC.z}, 10.0f, 0.9f, 8.0f, {40, 110, 190, 150});   // water (translucent)
+        DrawPlane({poolC.x, 0.02f, poolC.z}, {10.0f, 8.0f}, {60, 120, 140, 255});                 // pool floor
+        SetDrawMaterial(0.05f, 0.0f, 0.0f, true);                                                  // water surface
+        DrawPlane({poolC.x, water, poolC.z}, {10.0f, 8.0f}, {30, 80, 110, 170});
+        ResetDrawMaterial();
         EndMode3D();
         DrawText(TextFormat("car %.1f m/s  gear %d  %.0f rpm", length(w.linearVelocity(car)), w.vehicleGear(veh), w.vehicleEngineRpm(veh)), 16, 16, 20, BLACK);
         EndDrawing();

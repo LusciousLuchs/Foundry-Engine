@@ -8,7 +8,11 @@
 #include "rhi/vulkan/shaders/sprite.frag.spv.h"
 #include "rhi/vulkan/shaders/lit_inst.vert.spv.h"
 #include "rhi/vulkan/shaders/shadow_inst.vert.spv.h"
+#include "rhi/vulkan/shaders/sky.vert.spv.h"
+#include "rhi/vulkan/shaders/sky.frag.spv.h"
 #include "compat/raymath.hpp"
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -18,9 +22,48 @@ using namespace rhi::vk;
 
 #include "render/PortedShaders.inc"
 
-static constexpr uint32_t kShadowRes = 2048;
+static constexpr uint32_t kShadowRes = 2048;          // one shadow tile (fixed sphere, or each cascade)
 static constexpr VkDeviceSize kVertBytes = 40u << 20, kUboBytes = 8u << 20, kInstBytes = 16u << 20;
-static constexpr uint32_t kInstStride = 68;   // mat4 + RGBA8
+static constexpr uint32_t kInstStride = 72;   // mat4 + RGBA8 colour + RGBA8 material
+static constexpr int kClX = 16, kClY = 9, kClZ = 24, kClusters = kClX * kClY * kClZ;
+static constexpr uint32_t kClusterIndices = 1u << 18;   // light references across all clusters
+static constexpr VkDeviceSize kClusterBytes = VkDeviceSize(kClusters * 2 + kClusterIndices) * 4;
+static constexpr int kClusterMinLights = 17;            // fewer lights: every pixel loops over all of them
+
+static double nowSeconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// 4x4 inverse (works for either storage order).
+static bool invert4(const float m[16], float o[16]) {
+    float inv[16];
+    inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+    inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+    inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+    inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+    inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+    inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+    inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+    inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+    inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+    inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+    inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+    inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+    inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+    inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+    inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+    inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+    float det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+    if (std::fabs(det) < 1e-30f) return false;
+    det = 1.0f / det;
+    for (int i = 0; i < 16; ++i) o[i] = inv[i] * det;
+    return true;
+}
+
+// Column-major matrix times (x, y, z, 1).
+static void xform4(const float m[16], float x, float y, float z, float o[4]) {
+    for (int i = 0; i < 4; ++i) o[i] = m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i];
+}
 static constexpr uint32_t kDynRange = 4096;        // largest uniform block a custom shader may use
 static constexpr uint32_t kMaxTextures = 2048;
 
@@ -77,11 +120,13 @@ bool Renderer::init(platform::Window& win) {
     uboSize_ = uint32_t(kUboBytes);
 
     // descriptor layouts / pools
-    VkDescriptorSetLayoutBinding lb[2] = {
+    VkDescriptorSetLayoutBinding lb[4] = {
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dl.bindingCount = 2; dl.pBindings = lb;
+    dl.bindingCount = 4; dl.pBindings = lb;
     if (f.vkCreateDescriptorSetLayout(dev, &dl, nullptr, &lightLayout_) != VK_SUCCESS) return false;
     VkDescriptorSetLayoutBinding db{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
                                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -97,12 +142,17 @@ bool Renderer::init(platform::Window& win) {
         dp.maxSets = maxSets; dp.poolSizeCount = n2 ? 2 : 1; dp.pPoolSizes = ps;
         return f.vkCreateDescriptorPool(dev, &dp, nullptr, &pool) == VK_SUCCESS;
     };
-    if (!makePool(lightPool_, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight, kFramesInFlight) ||
-        !makePool(dynPool_, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kFramesInFlight, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 0, kFramesInFlight) ||
+    {
+        VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight},
+                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * kFramesInFlight}};
+        VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        dp.maxSets = kFramesInFlight; dp.poolSizeCount = 3; dp.pPoolSizes = ps;
+        if (f.vkCreateDescriptorPool(dev, &dp, nullptr, &lightPool_) != VK_SUCCESS) return false;
+    }
+    if (!makePool(dynPool_, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kFramesInFlight, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 0, kFramesInFlight) ||
         !makePool(texPool_, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaxTextures, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 0, kMaxTextures)) return false;
 
-    // shadow map + sampler
-    if (!ctx_.createDepthImage(kShadowRes, kShadowRes, shadow_)) return false;
+    // shadow sampler (the atlas image is created below, once the descriptor sets exist)
     VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sci.magFilter = sci.minFilter = VK_FILTER_LINEAR; sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
@@ -113,21 +163,26 @@ bool Renderer::init(platform::Window& win) {
     for (auto& r : res_) {
         if (!ctx_.createBuffer(kVertBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, r.verts) ||
             !ctx_.createBuffer(kUboBytes + kDynRange, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, r.ubo) ||
-            !ctx_.createBuffer(sizeof(LightsUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, r.lights) ||
+            !ctx_.createBuffer(sizeof(FrameUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, r.lights) ||
+            !ctx_.createBuffer(sizeof points_, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, r.points) ||
+            !ctx_.createBuffer(kClusterBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, r.clusters) ||
             !ctx_.createBuffer(kInstBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, r.inst)) return false;
+        std::memset(r.clusters.mapped, 0, size_t(kClusterBytes));
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool = lightPool_; ai.descriptorSetCount = 1; ai.pSetLayouts = &lightLayout_;
         if (f.vkAllocateDescriptorSets(dev, &ai, &r.lightSet) != VK_SUCCESS) return false;
         ai.descriptorPool = dynPool_; ai.pSetLayouts = &dynLayout_;
         if (f.vkAllocateDescriptorSets(dev, &ai, &r.dynSet) != VK_SUCCESS) return false;
-        VkDescriptorBufferInfo lbi{r.lights.buffer, 0, sizeof(LightsUBO)}, dbi{r.ubo.buffer, 0, kDynRange};
-        VkDescriptorImageInfo ii{shadowSampler_, shadow_.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet w[3]{};
+        VkDescriptorBufferInfo lbi{r.lights.buffer, 0, sizeof(FrameUBO)}, dbi{r.ubo.buffer, 0, kDynRange};
+        VkDescriptorBufferInfo pbi{r.points.buffer, 0, sizeof points_}, cbi{r.clusters.buffer, 0, kClusterBytes};
+        VkWriteDescriptorSet w[4]{};
         w[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, r.lightSet, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &lbi, nullptr};
-        w[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, r.lightSet, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ii, nullptr, nullptr};
-        w[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, r.dynSet, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, nullptr, &dbi, nullptr};
-        f.vkUpdateDescriptorSets(dev, 3, w, 0, nullptr);
+        w[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, r.dynSet, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, nullptr, &dbi, nullptr};
+        w[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, r.lightSet, 2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &pbi, nullptr};
+        w[3] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, r.lightSet, 3, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &cbi, nullptr};
+        f.vkUpdateDescriptorSets(dev, 4, w, 0, nullptr);
     }
+    if (!ensureShadowAtlas(kShadowRes)) return false;
     if (!createPipelineLayouts()) return false;
 
     // built-in white 1x1 texture = id 1 (raylib's default texture)
@@ -137,6 +192,13 @@ bool Renderer::init(platform::Window& win) {
     setSun(-0.45f, -1.0f, -0.35f, 1.0f, 0.95f, 0.85f, 1.6f);
     const float sky[3] = {0.16f, 0.21f, 0.32f}, gnd[3] = {0.06f, 0.05f, 0.05f};
     setAmbient(sky, gnd);
+    setDefaultMaterial(0.6f, 0.0f);
+    {   // a clear-day sky (off until setSky turns it on)
+        const float z[3] = {0.10f, 0.22f, 0.55f}, h[3] = {0.55f, 0.65f, 0.80f}, g2[3] = {0.18f, 0.17f, 0.16f};
+        setSky(false, z, h, g2);
+    }
+    setFog(0);
+    startTime_ = nowSeconds();
     std::printf("renderer: %s\n", ctx_.deviceName());
     return true;
 }
@@ -153,8 +215,10 @@ bool Renderer::createPipelineLayouts() {
     mods_[6] = makeModule(ctx_, sprite_frag_spv, sizeof sprite_frag_spv);
     mods_[7] = makeModule(ctx_, lit_inst_vert_spv, sizeof lit_inst_vert_spv);
     mods_[8] = makeModule(ctx_, shadow_inst_vert_spv, sizeof shadow_inst_vert_spv);
+    mods_[9] = makeModule(ctx_, sky_vert_spv, sizeof sky_vert_spv);
+    mods_[10] = makeModule(ctx_, sky_frag_spv, sizeof sky_frag_spv);
 
-    VkPushConstantRange litPc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80};
+    VkPushConstantRange litPc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 96};
     VkPipelineLayoutCreateInfo l{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     VkDescriptorSetLayout litSets[2] = {lightLayout_, texLayout_};
     l.setLayoutCount = 2; l.pSetLayouts = litSets; l.pushConstantRangeCount = 1; l.pPushConstantRanges = &litPc;
@@ -229,6 +293,7 @@ VkPipeline Renderer::buildPipeline(const Cmd& c) {
     VkShaderModule vs, fs; VkPipelineLayout layout;
     if (c.kind == kLit) { vs = mods_[0]; fs = mods_[1]; layout = litLayout_; }
     else if (c.kind == kInst) { vs = mods_[7]; fs = mods_[1]; layout = litLayout_; }
+    else if (c.kind == kSky) { vs = mods_[9]; fs = mods_[10]; layout = litLayout_; }
     else if (c.kind == kUi) { vs = mods_[2]; fs = mods_[3]; layout = uiLayout_; }
     else if (c.kind == kSprite) { vs = mods_[5]; fs = mods_[6]; layout = spriteLayout_; }
     else { const Shader& s = shaders_[size_t(c.shader - 1)]; vs = s.vs; fs = s.fs; layout = customLayout_; }
@@ -237,15 +302,16 @@ VkPipeline Renderer::buildPipeline(const Cmd& c) {
     st[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
     st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
     VkVertexInputBindingDescription bd[2] = {{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX}, {1, kInstStride, VK_VERTEX_INPUT_RATE_INSTANCE}};
-    VkVertexInputAttributeDescription at[9] = {
+    VkVertexInputAttributeDescription at[10] = {
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32_SFLOAT, 12},
         {2, 0, VK_FORMAT_R32G32B32_SFLOAT, 20}, {3, 0, VK_FORMAT_R8G8B8A8_UNORM, 32},
         {4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
-        {6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32}, {7, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48}, {8, 1, VK_FORMAT_R8G8B8A8_UNORM, 64}};
+        {6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32}, {7, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48}, {8, 1, VK_FORMAT_R8G8B8A8_UNORM, 64},
+        {9, 1, VK_FORMAT_R8G8B8A8_UNORM, 68}};
     const bool inst = c.kind == kInst;
     VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    vin.vertexBindingDescriptionCount = inst ? 2 : 1; vin.pVertexBindingDescriptions = bd;
-    vin.vertexAttributeDescriptionCount = inst ? 9 : 4; vin.pVertexAttributeDescriptions = at;
+    vin.vertexBindingDescriptionCount = c.kind == kSky ? 0 : inst ? 2 : 1; vin.pVertexBindingDescriptions = bd;
+    vin.vertexAttributeDescriptionCount = c.kind == kSky ? 0 : inst ? 10 : 4; vin.pVertexAttributeDescriptions = at;
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = c.topo == Topo::Lines ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
@@ -304,7 +370,8 @@ void Renderer::shutdown() {
     for (auto& m : meshes_) for (auto& b : m.buf) ctx_.destroyBuffer(b);
     for (auto& d : dead_) { for (auto& b : d) ctx_.destroyBuffer(b); d.clear(); }
     meshes_.clear();
-    for (auto& r : res_) { ctx_.destroyBuffer(r.verts); ctx_.destroyBuffer(r.ubo); ctx_.destroyBuffer(r.lights); ctx_.destroyBuffer(r.inst); }
+    for (auto& r : res_) { ctx_.destroyBuffer(r.verts); ctx_.destroyBuffer(r.ubo); ctx_.destroyBuffer(r.lights); ctx_.destroyBuffer(r.inst);
+                       ctx_.destroyBuffer(r.points); ctx_.destroyBuffer(r.clusters); }
     for (auto& kv : pipes_) if (kv.second) f.vkDestroyPipeline(dev, kv.second, nullptr);
     pipes_.clear();
     if (shadowPipe_) f.vkDestroyPipeline(dev, shadowPipe_, nullptr);
@@ -317,6 +384,7 @@ void Renderer::shutdown() {
     targets_.clear();
     if (shadowSampler_) f.vkDestroySampler(dev, shadowSampler_, nullptr);
     ctx_.destroyImage(shadow_);
+    shadowRes_ = 0;
     for (VkDescriptorPool p : {lightPool_, dynPool_, texPool_}) if (p) f.vkDestroyDescriptorPool(dev, p, nullptr);
     for (VkDescriptorSetLayout l : {lightLayout_, dynLayout_, texLayout_}) if (l) f.vkDestroyDescriptorSetLayout(dev, l, nullptr);
     shaders_.clear(); textures_.clear();
@@ -507,7 +575,7 @@ bool Renderer::beginFrame(float r, float g, float b, float a) {
     passes_.assign(1, Pass{});
     curPass_ = 0;
     setClear(r, g, b, a);
-    nVerts_ = 0; nInst_ = 0; uboUsed_ = 0; nPoint_ = 0; lights_.counts[0] = 0;
+    nVerts_ = 0; nInst_ = 0; uboUsed_ = 0; nPoint_ = 0; mainSeg_ = -1;
     cmds_.clear(); segs_.clear(); curSeg_ = -1; overlay_ = false; inFrame_ = true;
     st_ = State{};
     return true;
@@ -559,7 +627,7 @@ bool Renderer::sameBatch(const Cmd& a, const Cmd& b) const {
            a.st.vpOn == b.st.vpOn && (!a.st.vpOn || !std::memcmp(a.st.vp, b.st.vp, sizeof a.st.vp)) &&
            a.st.depthTest == b.st.depthTest && a.st.depthWrite == b.st.depthWrite && a.st.blend == b.st.blend &&
            a.st.scissorOn == b.st.scissorOn && (!a.st.scissorOn || (!std::memcmp(a.st.sc, b.st.sc, sizeof a.st.sc))) &&
-           a.first + a.count == b.first;
+           a.first + a.count == b.first && !std::memcmp(a.mat, b.mat, sizeof a.mat);
 }
 
 void Renderer::pushCmd(const Cmd& c) {
@@ -580,6 +648,7 @@ void Renderer::begin3D(const float vp[16], float cx, float cy, float cz, bool ov
     s[16] = cx; s[17] = cy; s[18] = cz; s[19] = curPass_ ? -1.0f : 1.0f;   // w < 0: no y flip (render target)
     segs_.push_back(std::move(s));
     curSeg_ = int(segs_.size()) - 1;
+    if (mainSeg_ < 0 && curPass_ == 0 && !overlay) mainSeg_ = curSeg_;
     overlay_ = overlay;
     st_.depthTest = true;          // like raylib's BeginMode3D
 }
@@ -593,10 +662,11 @@ void Renderer::tri(const Vertex& a, const Vertex& b, const Vertex& c) {
     Cmd cmd{}; cmd.kind = kLit; cmd.topo = Topo::Triangles; cmd.st = drawState(); cmd.overlay = overlay_;
     cmd.segment = curSeg_; cmd.first = nVerts_; cmd.count = 3; cmd.pass = uint8_t(curPass_);
     cmd.texture = litTex_;
+    std::memcpy(cmd.mat, mat_, sizeof mat_);
     nVerts_ += 3; pushCmd(cmd);
 }
 
-void Renderer::drawMeshInstanced(int mesh, const float* models, const uint8_t* colors, uint32_t count) {
+void Renderer::drawMeshInstanced(int mesh, const float* models, const uint8_t* colors, uint32_t count, const uint8_t* materials) {
     if (!inFrame_ || curSeg_ < 0 || count == 0 || mesh <= 0 || size_t(mesh) > meshes_.size() || !meshes_[size_t(mesh - 1)].used) return;
     GpuMesh& m = meshes_[size_t(mesh - 1)];
     if (m.dynamic && m.dirty[slot_]) {
@@ -605,13 +675,15 @@ void Renderer::drawMeshInstanced(int mesh, const float* models, const uint8_t* c
     }
     if (nInst_ + count > maxInst_) { dropped_ += (nInst_ + count - maxInst_) * m.count; count = maxInst_ - nInst_; if (!count) return; }
     uint8_t* dst = static_cast<uint8_t*>(res_[slot_].inst.mapped) + size_t(nInst_) * kInstStride;
-    static const uint8_t white[4] = {255, 255, 255, 255};
+    static const uint8_t white[4] = {255, 255, 255, 255}, noMat[4] = {0, 0, 0, 0};
     for (uint32_t i = 0; i < count; ++i, dst += kInstStride) {
         std::memcpy(dst, models + size_t(i) * 16, 64);
         std::memcpy(dst + 64, colors ? colors + size_t(i) * 4 : white, 4);
+        std::memcpy(dst + 68, materials ? materials + size_t(i) * 4 : noMat, 4);
     }
     Cmd c{}; c.kind = kInst; c.topo = Topo::Triangles; c.st = drawState(); c.overlay = overlay_;
     c.segment = curSeg_; c.mesh = mesh; c.first = nInst_; c.count = count; c.pass = uint8_t(curPass_); c.texture = litTex_;
+    std::memcpy(c.mat, mat_, sizeof mat_);
     nInst_ += count;
     cmds_.push_back(c);
 }
@@ -822,18 +894,183 @@ void Renderer::drawCustomMesh(int shader, int mesh, Topo topo, const StdUniforms
 
 void Renderer::setSun(float dx, float dy, float dz, float r, float g, float b, float k) {
     float l = std::sqrt(dx * dx + dy * dy + dz * dz); if (l == 0) l = 1;
-    lights_.sunDir[0] = dx / l; lights_.sunDir[1] = dy / l; lights_.sunDir[2] = dz / l; lights_.sunDir[3] = 0;
-    lights_.sunColor[0] = r * k; lights_.sunColor[1] = g * k; lights_.sunColor[2] = b * k; lights_.sunColor[3] = 0;
+    FrameUBO& U = frame_u_;
+    U.sunDir[0] = dx / l; U.sunDir[1] = dy / l; U.sunDir[2] = dz / l; U.sunDir[3] = 0;
+    U.sunColor[0] = r * k; U.sunColor[1] = g * k; U.sunColor[2] = b * k; U.sunColor[3] = 0;
 }
 void Renderer::setAmbient(const float sky[3], const float gnd[3]) {
-    for (int i = 0; i < 3; ++i) { lights_.ambSky[i] = sky[i]; lights_.ambGround[i] = gnd[i]; }
+    for (int i = 0; i < 3; ++i) { frame_u_.ambSky[i] = sky[i]; frame_u_.ambGround[i] = gnd[i]; }
 }
 bool Renderer::addPointLight(float x, float y, float z, float range, float r, float g, float b, float k) {
-    if (nPoint_ >= kMaxPointLights) return false;
-    float* p = lights_.pts[nPoint_++];
+    if (nPoint_ >= kMaxPointLights || range <= 0) return false;
+    float* p = points_[nPoint_++];
     p[0] = x; p[1] = y; p[2] = z; p[3] = range; p[4] = r; p[5] = g; p[6] = b; p[7] = k;
-    lights_.counts[0] = float(nPoint_);
     return true;
+}
+void Renderer::setSky(bool on, const float zenith[3], const float horizon[3], const float ground[3], float exponent, float sunDiscDeg) {
+    FrameUBO& U = frame_u_;
+    for (int i = 0; i < 3; ++i) { U.skyZenith[i] = zenith[i]; U.skyHorizon[i] = horizon[i]; U.skyGround[i] = ground[i]; }
+    U.skyZenith[3] = exponent > 0 ? exponent : 0.5f;
+    U.skyHorizon[3] = std::cos(std::max(sunDiscDeg, 0.01f) * 3.14159265f / 180.0f);
+    U.skyGround[3] = on ? 1.0f : 0.0f;
+}
+
+// The shadow atlas: kShadowRes for the fixed sphere, 2x2 tiles of kShadowRes for cascades.
+bool Renderer::ensureShadowAtlas(uint32_t res) {
+    if (res == shadowRes_ && shadow_.image) return true;
+    const Fns& f = ctx_.fn();
+    if (shadow_.image) { f.vkDeviceWaitIdle(ctx_.device()); ctx_.destroyImage(shadow_); }
+    if (!ctx_.createDepthImage(res, res, shadow_)) { shadowRes_ = 0; return false; }
+    shadowRes_ = res;
+    for (auto& r : res_) {
+        VkDescriptorImageInfo ii{shadowSampler_, shadow_.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, r.lightSet, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ii, nullptr, nullptr};
+        f.vkUpdateDescriptorSets(ctx_.device(), 1, &w, 0, nullptr);
+    }
+    return true;
+}
+
+// Sun view-projections (GL convention, column-major) for the fixed sphere or the cascades of the main camera.
+void Renderer::fitShadows(float lvp[4][16]) {
+    FrameUBO& U = frame_u_;
+    const float fx = U.sunDir[0], fy = U.sunDir[1], fz = U.sunDir[2];
+    float ux = 0, uy = 1, uz = 0;
+    if (std::fabs(fy) > 0.98f) { ux = 1; uy = 0; }
+    float rx = fy * uz - fz * uy, ry = fz * ux - fx * uz, rz = fx * uy - fy * ux;   // right = forward x up
+    { float l = std::sqrt(rx * rx + ry * ry + rz * rz); rx /= l; ry /= l; rz /= l; }
+    ux = ry * fz - rz * fy; uy = rz * fx - rx * fz; uz = rx * fy - ry * fx;           // up = right x forward
+    auto build = [&](float* M, float cx, float cy, float R, float dmin, float dmax) {
+        float k = 2.0f / (dmax - dmin);
+        M[0] = rx / R; M[4] = ry / R; M[8] = rz / R;  M[12] = -cx / R;
+        M[1] = ux / R; M[5] = uy / R; M[9] = uz / R;  M[13] = -cy / R;
+        M[2] = fx * k; M[6] = fy * k; M[10] = fz * k; M[14] = -dmin * k - 1.0f;
+        M[3] = 0; M[7] = 0; M[11] = 0; M[15] = 1;
+    };
+    auto fixedSphere = [&]() {
+        const float* c = shadowC_;
+        const float R = shadowR_, cz = fx * c[0] + fy * c[1] + fz * c[2];
+        build(lvp[0], rx * c[0] + ry * c[1] + rz * c[2], ux * c[0] + uy * c[1] + uz * c[2], R, cz - 2 * R + 0.1f, cz + 2 * R);
+        U.cascadeTile[0][0] = 0; U.cascadeTile[0][1] = 0; U.cascadeTile[0][2] = 1; U.cascadeTile[0][3] = 2 * R / float(kShadowRes);
+        U.counts[1] = 1;
+    };
+    float inv[16];
+    if (cascades_ < 2 || mainSeg_ < 0 || !invert4(segs_[size_t(mainSeg_)].data(), inv)) { fixedSphere(); return; }
+    const float* cam = segs_[size_t(mainSeg_)].data() + 16;
+    float nc[4][3], fc[4][3], ncen[3] = {0, 0, 0}, fcen[3] = {0, 0, 0};
+    for (int i = 0; i < 4; ++i) {
+        float x = (i & 1) ? 1.0f : -1.0f, y = (i & 2) ? 1.0f : -1.0f, o[4];
+        xform4(inv, x, y, -1, o);
+        for (int k = 0; k < 3; ++k) { nc[i][k] = o[k] / o[3]; ncen[k] += nc[i][k] * 0.25f; }
+        xform4(inv, x, y, 1, o);
+        for (int k = 0; k < 3; ++k) { fc[i][k] = o[k] / o[3]; fcen[k] += fc[i][k] * 0.25f; }
+    }
+    float fw[3] = {fcen[0] - ncen[0], fcen[1] - ncen[1], fcen[2] - ncen[2]};
+    { float l = std::sqrt(fw[0] * fw[0] + fw[1] * fw[1] + fw[2] * fw[2]); if (l < 1e-6f) { fixedSphere(); return; } for (float& v : fw) v /= l; }
+    const float n = (ncen[0] - cam[0]) * fw[0] + (ncen[1] - cam[1]) * fw[1] + (ncen[2] - cam[2]) * fw[2];
+    const float zFar = (fcen[0] - cam[0]) * fw[0] + (fcen[1] - cam[1]) * fw[1] + (fcen[2] - cam[2]) * fw[2];
+    const float maxD = std::min(cascadeDist_, zFar);
+    if (!(zFar > n) || maxD <= n) { fixedSphere(); return; }
+    const int N = cascades_;
+    float split[5];
+    split[0] = n;
+    for (int i = 1; i <= N; ++i) {
+        float t = float(i) / float(N), nl = std::max(n, 0.05f);
+        split[i] = 0.7f * nl * std::pow(maxD / nl, t) + 0.3f * (n + (maxD - n) * t);
+    }
+    split[N] = maxD;
+    const float tileRes = float(kShadowRes);
+    for (int c = 0; c < N; ++c) {
+        float pts[8][3], cen[3] = {0, 0, 0};
+        for (int e = 0; e < 2; ++e) {
+            float t = (split[c + e] - n) / (zFar - n);
+            for (int i = 0; i < 4; ++i)
+                for (int k = 0; k < 3; ++k) { pts[e * 4 + i][k] = nc[i][k] + (fc[i][k] - nc[i][k]) * t; cen[k] += pts[e * 4 + i][k] / 8.0f; }
+        }
+        float R = 0;
+        for (auto& p : pts) R = std::max(R, std::sqrt((p[0] - cen[0]) * (p[0] - cen[0]) + (p[1] - cen[1]) * (p[1] - cen[1]) + (p[2] - cen[2]) * (p[2] - cen[2])));
+        R = std::ceil(R * 4.0f) / 4.0f;   // steadier size while the camera turns
+        const float texel = 2 * R / tileRes;
+        float cx = rx * cen[0] + ry * cen[1] + rz * cen[2], cy = ux * cen[0] + uy * cen[1] + uz * cen[2];
+        const float cz = fx * cen[0] + fy * cen[1] + fz * cen[2];
+        cx = std::floor(cx / texel) * texel; cy = std::floor(cy / texel) * texel;   // texel snapping: no shimmer when moving
+        build(lvp[c], cx, cy, R, cz - R - std::max(2 * R, 60.0f), cz + R);
+        U.cascadeTile[c][0] = float(c & 1) * 0.5f; U.cascadeTile[c][1] = float(c >> 1) * 0.5f; U.cascadeTile[c][2] = 0.5f; U.cascadeTile[c][3] = texel;
+    }
+    U.counts[1] = float(N);
+}
+
+// Assigns point lights to a 16 x 9 x 24 froxel grid of the main camera (exponential depth slices).
+void Renderer::buildClusters(FrameRes& R) {
+    FrameUBO& U = frame_u_;
+    clustered_ = false;
+    U.counts[3] = 0;
+    if (nPoint_ < kClusterMinLights || mainSeg_ < 0) return;
+    const float* vp = segs_[size_t(mainSeg_)].data();
+    const float* cam = vp + 16;
+    float inv[16];
+    if (!invert4(vp, inv)) return;
+    float o[4], nc[3], fc[3];
+    xform4(inv, 0, 0, -1, o); for (int k = 0; k < 3; ++k) nc[k] = o[k] / o[3];
+    xform4(inv, 0, 0, 1, o);  for (int k = 0; k < 3; ++k) fc[k] = o[k] / o[3];
+    float fw[3] = {fc[0] - nc[0], fc[1] - nc[1], fc[2] - nc[2]};
+    { float l = std::sqrt(fw[0] * fw[0] + fw[1] * fw[1] + fw[2] * fw[2]); if (l < 1e-6f) return; for (float& v : fw) v /= l; }
+    const float zn = std::max((nc[0] - cam[0]) * fw[0] + (nc[1] - cam[1]) * fw[1] + (nc[2] - cam[2]) * fw[2], 0.01f);
+    const float zf = (fc[0] - cam[0]) * fw[0] + (fc[1] - cam[1]) * fw[1] + (fc[2] - cam[2]) * fw[2];
+    if (!(zf > zn * 1.01f)) return;
+    const float lnRange = std::log(zf / zn);
+    auto slice = [&](float z) { return std::clamp(int(std::log(z / zn) / lnRange * kClZ), 0, kClZ - 1); };
+
+    struct Range { int x0, x1, y0, y1, z0, z1; };
+    static thread_local std::vector<Range> ranges;
+    ranges.assign(size_t(nPoint_), Range{0, -1, 0, -1, 0, -1});
+    clusterTmp_.assign(kClusters, 0);
+    for (int i = 0; i < nPoint_; ++i) {
+        const float* p = points_[i];
+        const float r = p[3];
+        const float d = (p[0] - cam[0]) * fw[0] + (p[1] - cam[1]) * fw[1] + (p[2] - cam[2]) * fw[2];
+        const float z0 = std::max(d - r, zn), z1 = std::min(d + r, zf);
+        if (z0 > z1) continue;
+        float mnx = 1e30f, mxx = -1e30f, mny = 1e30f, mxy = -1e30f;
+        bool behind = false;
+        for (int c = 0; c < 8 && !behind; ++c) {
+            xform4(vp, p[0] + ((c & 1) ? r : -r), p[1] + ((c & 2) ? r : -r), p[2] + ((c & 4) ? r : -r), o);
+            if (o[3] <= 1e-4f) { behind = true; break; }
+            float x = o[0] / o[3], y = o[1] / o[3];
+            mnx = std::min(mnx, x); mxx = std::max(mxx, x); mny = std::min(mny, y); mxy = std::max(mxy, y);
+        }
+        if (behind) { mnx = mny = -1; mxx = mxy = 1; }
+        if (mnx > 1 || mxx < -1 || mny > 1 || mxy < -1) continue;
+        Range& g = ranges[size_t(i)];
+        g.x0 = std::clamp(int((mnx * 0.5f + 0.5f) * kClX), 0, kClX - 1); g.x1 = std::clamp(int((mxx * 0.5f + 0.5f) * kClX), 0, kClX - 1);
+        g.y0 = std::clamp(int((0.5f - 0.5f * mxy) * kClY), 0, kClY - 1); g.y1 = std::clamp(int((0.5f - 0.5f * mny) * kClY), 0, kClY - 1);   // screen rows: top = 0
+        g.z0 = slice(z0); g.z1 = slice(z1);
+        for (int z = g.z0; z <= g.z1; ++z)
+            for (int y = g.y0; y <= g.y1; ++y)
+                for (int x = g.x0; x <= g.x1; ++x) ++clusterTmp_[size_t((z * kClY + y) * kClX + x)];
+    }
+    uint32_t* out = static_cast<uint32_t*>(R.clusters.mapped);
+    uint32_t next = kClusters * 2;
+    const uint32_t cap = kClusters * 2 + kClusterIndices;
+    for (int c = 0; c < kClusters; ++c) {
+        uint32_t n = std::min(clusterTmp_[size_t(c)], cap - next);
+        out[c * 2] = next; out[c * 2 + 1] = 0;
+        clusterTmp_[size_t(c)] = n;
+        next += n;
+    }
+    for (int i = 0; i < nPoint_; ++i) {
+        const Range& g = ranges[size_t(i)];
+        for (int z = g.z0; z <= g.z1; ++z)
+            for (int y = g.y0; y <= g.y1; ++y)
+                for (int x = g.x0; x <= g.x1; ++x) {
+                    const int c = (z * kClY + y) * kClX + x;
+                    if (out[c * 2 + 1] < clusterTmp_[size_t(c)]) out[out[c * 2] + out[c * 2 + 1]++] = uint32_t(i);
+                }
+    }
+    U.cluster[0] = kClX; U.cluster[1] = kClY; U.cluster[2] = kClZ; U.cluster[3] = lnRange;
+    U.clusterCam[0] = zn; U.clusterCam[1] = zf; U.clusterCam[2] = 1.0f / float(frame_.extent.width); U.clusterCam[3] = 1.0f / float(frame_.extent.height);
+    for (int k = 0; k < 3; ++k) { U.clusterFwd[k] = fw[k]; U.clusterPos[k] = cam[k]; }
+    U.counts[3] = 1;
+    clustered_ = true;
 }
 
 void Renderer::endFrame() {
@@ -842,19 +1079,26 @@ void Renderer::endFrame() {
     VkCommandBuffer cmd = frame_.cmd;
     FrameRes& R = res_[slot_];
 
-    // ---- sun shadow map ----
+    // ---- lights, clusters, sun shadow atlas ----
     {
-        using namespace foundry::compat;
-        Vector3 d = Vector3Normalize({lights_.sunDir[0], lights_.sunDir[1], lights_.sunDir[2]});
-        Vector3 c{shadowC_[0], shadowC_[1], shadowC_[2]};
-        Vector3 up = std::fabs(d.y) > 0.98f ? Vector3{1, 0, 0} : Vector3{0, 1, 0};
-        Vector3 eye = Vector3Subtract(c, Vector3Scale(d, shadowR_ * 2.0f));
-        Matrix lvp = MatrixMultiply(MatrixLookAt(eye, c, up), MatrixOrtho(-shadowR_, shadowR_, -shadowR_, shadowR_, 0.1, shadowR_ * 4.0));
-        float16 m = MatrixToFloatV(lvp);
-        std::memcpy(lights_.shadowVP, m.v, 64);
-        lights_.shadowParams[0] = shadowOn_ ? 1.0f : 0.0f;
-        lights_.shadowParams[1] = 1.0f / float(kShadowRes);
-        lights_.shadowParams[2] = 2.0f * shadowR_ / float(kShadowRes);
+        FrameUBO& U = frame_u_;
+        U.counts[0] = float(nPoint_);
+        U.counts[2] = float(std::fmod(nowSeconds() - startTime_, 3600.0));
+        std::memcpy(R.points.mapped, points_, size_t(nPoint_) * sizeof points_[0]);
+        buildClusters(R);
+        if (clustered_) {   // segments drawn with the main camera use the clusters (|camPos.w| = 2)
+            const std::vector<float>& m = segs_[size_t(mainSeg_)];
+            for (size_t i = 0; i < segs_.size(); ++i)
+                if (!std::memcmp(segs_[i].data(), m.data(), 19 * sizeof(float)) && segs_[i][19] > 0) segs_[i][19] = 2.0f;
+        }
+        float lvp[4][16];
+        fitShadows(lvp);
+        const int nCasc = int(U.counts[1]);
+        const bool cascaded = cascades_ >= 2 && nCasc >= 2;
+        ensureShadowAtlas(cascaded ? kShadowRes * 2 : kShadowRes);
+        U.shadowParams[0] = 1.0f / float(shadowRes_);
+        for (int c = 0; c < nCasc; ++c) std::memcpy(U.cascadeVP[c], lvp[c], 64);
+        if (!shadowOn_) U.counts[1] = 0;
 
         constexpr VkPipelineStageFlags2 kFrag = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         ctx_.imageBarrier(cmd, shadow_.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
@@ -863,39 +1107,43 @@ void Renderer::endFrame() {
         sd.imageView = shadow_.view; sd.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
         sd.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; sd.storeOp = VK_ATTACHMENT_STORE_OP_STORE; sd.clearValue.depthStencil = {1.0f, 0};
         VkRenderingInfo sri{VK_STRUCTURE_TYPE_RENDERING_INFO};
-        sri.renderArea = {{0, 0}, {kShadowRes, kShadowRes}}; sri.layerCount = 1; sri.pDepthAttachment = &sd;
+        sri.renderArea = {{0, 0}, {shadowRes_, shadowRes_}}; sri.layerCount = 1; sri.pDepthAttachment = &sd;
         f.vkCmdBeginRendering(cmd, &sri);
-        VkViewport svp{0, 0, float(kShadowRes), float(kShadowRes), 0, 1};
-        VkRect2D ssc{{0, 0}, {kShadowRes, kShadowRes}};
-        f.vkCmdSetViewport(cmd, 0, 1, &svp);
-        f.vkCmdSetScissor(cmd, 0, 1, &ssc);
-        if (shadowOn_ && nVerts_) {
-            VkDeviceSize off = 0;
-            f.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipe_);
-            f.vkCmdPushConstants(cmd, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, 64, m.v);
-            f.vkCmdBindVertexBuffers(cmd, 0, 1, &R.verts.buffer, &off);
-            for (const Cmd& c2 : cmds_)   // only opaque built-in lit geometry casts shadows
-                if (c2.pass == 0 && c2.kind == kLit && c2.topo == Topo::Triangles && c2.st.depthTest && c2.st.depthWrite && !c2.overlay)
-                    f.vkCmdDraw(cmd, c2.count, 1, c2.first, 0);
-        }
-        if (shadowOn_ && nInst_) {
-            f.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowInstPipe_);
-            f.vkCmdPushConstants(cmd, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, 64, m.v);
-            for (const Cmd& c2 : cmds_)
-                if (c2.pass == 0 && c2.kind == kInst && c2.st.depthTest && c2.st.depthWrite && !c2.overlay) {
-                    const GpuMesh& gm = meshes_[size_t(c2.mesh - 1)];
-                    VkBuffer bufs[2] = {gm.dynamic ? gm.buf[slot_].buffer : gm.buf[0].buffer, R.inst.buffer};
-                    VkDeviceSize offs[2] = {0, VkDeviceSize(c2.first) * kInstStride};
-                    f.vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
-                    f.vkCmdDraw(cmd, gm.count, c2.count, 0, 0);
-                }
+        auto casts = [](const Cmd& c2) { return c2.pass == 0 && c2.st.depthTest && c2.st.depthWrite && !c2.overlay && c2.mat[3] < 0.5f; };
+        for (int c = 0; shadowOn_ && c < nCasc; ++c) {
+            const float* tile = U.cascadeTile[c];
+            const float size = tile[2] * float(shadowRes_);
+            VkViewport svp{tile[0] * float(shadowRes_), tile[1] * float(shadowRes_), size, size, 0, 1};
+            VkRect2D ssc{{int32_t(svp.x), int32_t(svp.y)}, {uint32_t(size), uint32_t(size)}};
+            f.vkCmdSetViewport(cmd, 0, 1, &svp);
+            f.vkCmdSetScissor(cmd, 0, 1, &ssc);
+            if (nVerts_) {
+                VkDeviceSize off = 0;
+                f.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipe_);
+                f.vkCmdPushConstants(cmd, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, 64, lvp[c]);
+                f.vkCmdBindVertexBuffers(cmd, 0, 1, &R.verts.buffer, &off);
+                for (const Cmd& c2 : cmds_)   // only opaque built-in lit geometry casts shadows
+                    if (c2.kind == kLit && c2.topo == Topo::Triangles && casts(c2)) f.vkCmdDraw(cmd, c2.count, 1, c2.first, 0);
+            }
+            if (nInst_) {
+                f.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowInstPipe_);
+                f.vkCmdPushConstants(cmd, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, 64, lvp[c]);
+                for (const Cmd& c2 : cmds_)
+                    if (c2.kind == kInst && casts(c2)) {
+                        const GpuMesh& gm = meshes_[size_t(c2.mesh - 1)];
+                        VkBuffer bufs[2] = {gm.dynamic ? gm.buf[slot_].buffer : gm.buf[0].buffer, R.inst.buffer};
+                        VkDeviceSize offs[2] = {0, VkDeviceSize(c2.first) * kInstStride};
+                        f.vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
+                        f.vkCmdDraw(cmd, gm.count, c2.count, 0, 0);
+                    }
+            }
         }
         f.vkCmdEndRendering(cmd);
         ctx_.imageBarrier(cmd, shadow_.image, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
                           VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+        std::memcpy(R.lights.mapped, &frame_u_, sizeof frame_u_);
     }
-    std::memcpy(R.lights.mapped, &lights_, sizeof lights_);
 
     // ---- passes: render targets first (in call order), then the window ----
     constexpr VkPipelineStageFlags2 kColorOut = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -909,6 +1157,19 @@ void Renderer::endFrame() {
         f.vkCmdBindVertexBuffers(cmd, 0, 1, &R.verts.buffer, &zero);
         VkBuffer curVb = R.verts.buffer;
         VkPipeline bound = nullptr; int lastSeg = -2, lastTex = -1; Kind lastKind = Kind(255);
+        float lastMat[4] = {-2, -2, -2, -2};
+        if (passIndex == 0 && mainSeg_ >= 0 && skyEnabled()) {   // sky behind everything
+            Cmd sky{}; sky.kind = kSky; sky.topo = Topo::Triangles; sky.st.blend = Blend::Off; sky.st.depthTest = false; sky.st.depthWrite = false;
+            float pcs[24]{}, inv[16];
+            if (invert4(segs_[size_t(mainSeg_)].data(), inv) && (bound = getPipeline(sky)) != nullptr) {
+                std::memcpy(pcs, inv, 64);
+                std::memcpy(pcs + 16, segs_[size_t(mainSeg_)].data() + 16, 16);
+                f.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bound);
+                f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 0, 1, &R.lightSet, 0, nullptr);
+                f.vkCmdPushConstants(cmd, litLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 96, pcs);
+                f.vkCmdDraw(cmd, 3, 1, 0, 0);
+            }
+        }
         bool scissored = false, vpCustom = false; int lastSc[4] = {-1, -1, -1, -1}, lastVp[4] = {-1, -1, -1, -1};
         float uiPc[3] = {float(W), float(Hh), passIndex ? -1.0f : 1.0f};
         for (const Cmd& c : cmds_) {
@@ -939,9 +1200,13 @@ void Renderer::endFrame() {
                     f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, litLayout_, 1, 1, &textures_[size_t(c.texture - 1)].set, 0, nullptr);
                     lastTex = c.texture;
                 }
-                if (c.segment != lastSeg) {
-                    f.vkCmdPushConstants(cmd, litLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80, segs_[size_t(c.segment)].data());
+                if (c.segment != lastSeg || std::memcmp(lastMat, c.mat, sizeof lastMat)) {
+                    float pcs[24];
+                    std::memcpy(pcs, segs_[size_t(c.segment)].data(), 80);
+                    std::memcpy(pcs + 20, c.mat, 16);
+                    f.vkCmdPushConstants(cmd, litLayout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 96, pcs);
                     lastSeg = c.segment;
+                    std::memcpy(lastMat, c.mat, sizeof lastMat);
                 }
             } else if (c.kind == kUi) {
                 if (lastKind != kUi) f.vkCmdPushConstants(cmd, uiLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, 12, uiPc);

@@ -81,6 +81,8 @@ bool loadGltf(const std::string& path, GltfModel& out, std::string& error) {
             gm.metallic = pb.metallic_factor; gm.roughness = pb.roughness_factor;
             if (pb.base_color_texture.texture && pb.base_color_texture.texture->image) gm.baseColorImage = int(pb.base_color_texture.texture->image - data->images);
         }
+        std::copy(m.emissive_factor, m.emissive_factor + 3, gm.emissive);
+        if (m.has_emissive_strength) gm.emissiveStrength = m.emissive_strength.emissive_strength;
         out.materials.push_back(gm);
     }
     for (size_t i = 0; i < data->meshes_count; ++i) {
