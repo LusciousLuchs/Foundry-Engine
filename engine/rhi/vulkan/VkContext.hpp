@@ -37,7 +37,7 @@ namespace foundry::rhi::vk {
     X(vkCmdBindDescriptorSets) X(vkCreateDescriptorSetLayout) X(vkDestroyDescriptorSetLayout) \
     X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCreateSampler) X(vkDestroySampler) X(vkCmdCopyBufferToImage) X(vkCmdBlitImage) \
-    X(vkFreeCommandBuffers) X(vkCmdCopyBuffer) X(vkCmdClearColorImage)
+    X(vkFreeCommandBuffers) X(vkCmdCopyBuffer) X(vkCmdClearColorImage) X(vkCmdClearAttachments)
 
 struct Fns {
     PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = nullptr;

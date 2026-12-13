@@ -124,6 +124,9 @@ public:
     // (like the CPU lit path) unless cullBack is set and culling is on (setCullBack): then back faces, with
     // counter-clockwise front faces (glTF, raylib), are culled.
     void drawLitMesh(int mesh, const Instance* inst, uint32_t n, int texture = 0, bool cullBack = false);
+    // Clear the depth buffer of the current pass at this point of the command list (e.g. between drawing a far range
+    // and a near range of a large scene with different clip planes).
+    void clearDepth();
     // Draw with a ported shader. Vertices are in the space the shader expects (mesh-local for 3D,
     // pixels for 2D); matrices come in `u`. texture 0 = white.
     void drawCustom(int shader, const Vertex* v, uint32_t n, Topo topo, const StdUniforms& u, int texture);
@@ -163,7 +166,7 @@ private:
         bool vpOn = false;
         int vp[4]{0, 0, 0, 0};
     };
-    enum Kind : uint8_t { kLit = 0, kUi = 1, kCustom = 2, kSprite = 3, kLitMesh = 4 };
+    enum Kind : uint8_t { kLit = 0, kUi = 1, kCustom = 2, kSprite = 3, kLitMesh = 4, kClearDepth = 5 };
     struct Cmd {
         Kind kind; Topo topo; State st;
         bool overlay = false;

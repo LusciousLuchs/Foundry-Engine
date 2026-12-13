@@ -230,6 +230,12 @@ Vector2 GetWorldToScreen(Vector3 p, Camera3D cam);
 // ---- 3D ----
 void BeginMode3D(Camera3D camera);
 void BeginMode3DOverlay(Camera3D camera);   // like BeginMode3D, but no depth test (gizmos); close with EndMode3D
+void rlSetClipPlanes(double nearPlane, double farPlane);   // for the next BeginMode3D (default 0.01 .. 1000)
+double rlGetCullDistanceNear();
+double rlGetCullDistanceFar();
+// Foundry extension: clear the depth buffer at this point of the frame, so a large scene can be drawn as a far range
+// and then a near range, each with its own clip planes (rlSetClipPlanes + BeginMode3D for each).
+void ClearDepthBuffer();
 void EndMode3D();
 void DrawLine3D(Vector3 a, Vector3 b, Color c);
 void DrawTriangle3D(Vector3 a, Vector3 b, Vector3 c, Color col);

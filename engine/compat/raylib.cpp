@@ -58,6 +58,7 @@ struct State {
     Matrix view = MatrixIdentity(), proj = MatrixIdentity();
     bool in3D = false;
     int defaultShader = 0;                   // raylib's default textured shader, created on demand
+    double clipNear = RL_CULL_DISTANCE_NEAR, clipFar = RL_CULL_DISTANCE_FAR;   // rlSetClipPlanes
 };
 State& S() { static State s; return s; }
 
@@ -330,10 +331,10 @@ static void beginMode3D(Camera3D cam, bool overlay) {
     float aspect = th > 0 ? tw / th : 1.0f;
     Matrix proj;
     if (cam.projection == CAMERA_PERSPECTIVE) {
-        proj = MatrixPerspective(cam.fovy * DEG2RAD, aspect, 0.01, 1000.0);
+        proj = MatrixPerspective(cam.fovy * DEG2RAD, aspect, s.clipNear, s.clipFar);
     } else {
         double top = cam.fovy / 2.0, right = top * aspect;
-        proj = MatrixOrtho(-right, right, -top, top, 0.01, 1000.0);
+        proj = MatrixOrtho(-right, right, -top, top, s.clipNear, s.clipFar);
     }
     Matrix view = MatrixLookAt(cam.position, cam.target, cam.up);
     s.view = view; s.proj = proj; s.in3D = true;
@@ -345,6 +346,10 @@ static void beginMode3D(Camera3D cam, bool overlay) {
 void BeginMode3D(Camera3D cam) { beginMode3D(cam, false); }
 void BeginMode3DOverlay(Camera3D cam) { beginMode3D(cam, true); }
 void EndMode3D() { S().rend.end3D(); S().in3D = false; }
+void rlSetClipPlanes(double nearPlane, double farPlane) { S().clipNear = nearPlane; S().clipFar = farPlane; }
+double rlGetCullDistanceNear() { return S().clipNear; }
+double rlGetCullDistanceFar() { return S().clipFar; }
+void ClearDepthBuffer() { S().rend.clearDepth(); }
 
 void DrawLine3D(Vector3 a, Vector3 b, Color c) {
     S().rend.line(V3(a, {}, c), V3(b, {}, c));

@@ -822,6 +822,12 @@ void Renderer::drawLitMesh(int mesh, const Instance* inst, uint32_t n, int textu
     cmds_.push_back(c);
 }
 
+void Renderer::clearDepth() {
+    if (!inFrame_) return;
+    Cmd c{}; c.kind = kClearDepth; c.pass = uint8_t(curPass_); c.segment = curSeg_; c.count = 0;
+    cmds_.push_back(c);
+}
+
 void Renderer::setSun(float dx, float dy, float dz, float r, float g, float b, float k) {
     float l = std::sqrt(dx * dx + dy * dy + dz * dz); if (l == 0) l = 1;
     lights_.sunDir[0] = dx / l; lights_.sunDir[1] = dy / l; lights_.sunDir[2] = dz / l; lights_.sunDir[3] = 0;
@@ -923,6 +929,14 @@ void Renderer::endFrame() {
         float uiPc[3] = {float(W), float(Hh), passIndex ? -1.0f : 1.0f};
         for (const Cmd& c : cmds_) {
             if (c.pass != passIndex) continue;
+            if (c.kind == kClearDepth) {
+                VkClearAttachment ca{};
+                ca.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+                ca.clearValue.depthStencil = {1.0f, 0};
+                VkClearRect cr{fullSc, 0, 1};
+                f.vkCmdClearAttachments(cmd, 1, &ca, 1, &cr);
+                continue;
+            }
             bool want = c.st.scissorOn;
             if (want != scissored || (want && std::memcmp(lastSc, c.st.sc, sizeof lastSc))) {
                 VkRect2D r = fullSc;
