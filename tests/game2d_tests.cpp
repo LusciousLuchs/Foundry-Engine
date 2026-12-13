@@ -91,8 +91,8 @@ int main() {
         CHECK(!m.exec("add sprite name=coin").ok && !m.exec("set coin pos=x").ok && !m.exec("add banana").ok);
         CHECK(m.pick({41, 41}) >= 0 && m.objs[size_t(m.pick({41, 41}))].name == "coin" && m.pick({0, 0}) < 0);
         std::string err; m.sheet = "t.png"; m.frameW = 8; m.frameH = 8;
-        CHECK(m.save("/tmp/foundry_map2d_test.fmap", err));
-        Map2D n; CHECK(n.load("/tmp/foundry_map2d_test.fmap", err));
+        CHECK(m.save("foundry_map2d_test.fmap", err));
+        Map2D n; CHECK(n.load("foundry_map2d_test.fmap", err));
         CHECK(n.tiles.width == 10 && n.tiles.height == 6 && n.tiles.at(3, 5) == 1 && n.tiles.isSolidId(1) && n.sheet == "t.png" && n.frameW == 8);
         CHECK(n.objs.size() == 2 && n.find("coin") && n.find("coin")->props.at("value") == "5" && n.find("coin")->texture == "a.png");
         CHECK(n.find("coin")->color.a == 255 && near(n.find("coin")->size.x, 8));
