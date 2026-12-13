@@ -13,6 +13,24 @@ using namespace foundry::compat;
 namespace ph = foundry::physics;
 
 namespace {
+// Synthesized sounds (no assets): an engine loop (buzzy harmonics) and a short thump for impacts.
+Sound synth(float seconds, bool engine) {
+    const unsigned rate = 44100, n = unsigned(seconds * rate);
+    short* d = static_cast<short*>(std::malloc(n * sizeof(short)));
+    uint32_t r = 1;
+    for (unsigned i = 0; i < n; ++i) {
+        const float t = float(i) / rate;
+        float v;
+        if (engine) { const float f = 55.0f; v = 0.5f * std::sin(6.2831853f * f * t) + 0.3f * std::sin(6.2831853f * 2 * f * t) + 0.15f * std::sin(6.2831853f * 3 * f * t); }
+        else { r = r * 1664525u + 1013904223u; v = (float(r >> 9) / float(1 << 23) - 0.5f) * std::exp(-t * 30.0f) + 0.6f * std::sin(6.2831853f * 90 * t) * std::exp(-t * 18.0f); }
+        d[i] = short(std::clamp(v, -1.0f, 1.0f) * 12000);
+    }
+    Wave w{n, rate, 16, 1, d};
+    Sound s = LoadSoundFromWave(w);
+    UnloadWave(w);
+    return s;
+}
+
 Matrix toMatrix(ph::DV3 p, ph::Quat q, ph::DV3 origin) {
     ph::V3 x = q.rotate({1, 0, 0}), y = q.rotate({0, 1, 0}), z = q.rotate({0, 0, 1});
     Matrix m{};
@@ -82,6 +100,11 @@ int main(int argc, char** argv) {
     surf[0].position = {0, 0, 0.25f}; surf[0].area = 3.0f;                                 // wing, just ahead of the centre
     surf[1].position = {0, 0, -1.6f}; surf[1].area = 0.6f; surf[1].liftSlope = 4.0f;       // tail (stabilises pitch)
 
+    InitAudioDevice();
+    const Sound engineSnd = synth(2.0f / 55.0f * 55.0f, true), thump = synth(0.35f, false);   // 2 s loop (whole cycles)
+    Sound3DSettings eng; eng.loop = true; eng.volume = 0.5f; eng.minDistance = 4; eng.maxDistance = 80;
+    const int engineVoice = PlaySound3DEx(engineSnd, {0, 0, 0}, {0, 0, 0}, eng);
+
     Mesh cube = GenMeshCube(1, 1, 1), wheel = GenMeshCylinder(0.35f, 0.2f, 20);
     Material mat = LoadMaterialDefault();
     Camera3D cam{{-6, 17, -27}, {3, 0, 1}, {0, 1, 0}, 55, CAMERA_PERSPECTIVE};
@@ -105,6 +128,17 @@ int main(int argc, char** argv) {
         for (ph::BodyId f : floaters) w.applyBuoyancy(f, O + poolC + ph::V3{0, water, 0}, {0, 1, 0}, 2.2f, 1.0f, 0.3f, {0.4f, 0, 0}, dt);
         w.applyAero(glider, surf, 2);
         w.step(dt);
+        // sound: the listener is the camera; the engine follows the car, pitched by rpm; impacts thump
+        SetAudioListenerCamera(cam, {0, 0, 0});
+        {
+            const ph::DV3 cpos = w.position(car); const ph::V3 cv = w.linearVelocity(car);
+            SetVoice3DPosition(engineVoice, {float(cpos.x - O.x), float(cpos.y - O.y), float(cpos.z - O.z)}, {cv.x, cv.y, cv.z});
+            SetVoice3DPitch(engineVoice, 0.6f + w.vehicleEngineRpm(veh) / 4000.0f);
+        }
+        for (const ph::JoltContact& c : w.contactEvents())
+            if (c.kind == ph::JoltContact::Begin && c.approachSpeed > 1.5f)
+                PlaySound3D(thump, {float(c.point.x - O.x), float(c.point.y - O.y), float(c.point.z - O.z)}, std::min(1.0f, c.approachSpeed / 6.0f));
+        UpdateAudio3D();
         if (w.position(glider).y - O.y < 0.5 || std::fabs(w.position(glider).z - O.z) > 60) {   // relaunch
             w.setTransform(glider, O + ph::V3{-30, 18, -20}, ph::Quat::axisAngle({1, 0, 0}, -0.06f));
             w.setLinearVelocity(glider, {0, 0, 16}); w.setAngularVelocity(glider, {0, 0, 0});
@@ -136,6 +170,10 @@ int main(int argc, char** argv) {
     }
     std::printf("car at (%.1f, %.1f) after %d frames, glider at height %.1f\n", w.position(car).x - O.x, w.position(car).z - O.z, frame,
                 w.position(glider).y - O.y);
+    std::printf("3D voices at exit: %d\n", GetVoice3DCount());
+    ReleaseSound3D(engineSnd); ReleaseSound3D(thump);
+    UnloadSound(engineSnd); UnloadSound(thump);
+    CloseAudioDevice();
     UnloadMesh(cube); UnloadMesh(wheel); UnloadMaterial(mat);
     CloseWindow();
     return 0;

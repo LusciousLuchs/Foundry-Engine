@@ -476,4 +476,5 @@ const char* GetFileNameWithoutExt(const char* filePath);
 unsigned char* DecompressData(const unsigned char* compData, int compDataSize, int* dataSize);   // DEFLATE (raylib: C linkage)
 }
 
-#include "compat/audio.hpp"   // raylib's audio API (needs the foundry_audio library: configure with -DFOUNDRY_RAYLIB_DIR=...)
+#include "compat/audio.hpp"   // raylib's audio API (foundry_audio: vendored third_party/raudio, or -DFOUNDRY_RAYLIB_DIR=...)
+#include "compat/audio3d.hpp" // 3D positional voices on top of it
