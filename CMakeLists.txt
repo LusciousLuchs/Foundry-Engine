@@ -44,9 +44,10 @@ if(WIN32)
     # Graphics APIs: Vulkan 1.3, Direct3D 11, Direct3D 12 and OpenGL 3.3, tried in that order of preference
     # (Renderer::setPreferredApi / FOUNDRY_GFX pick one). d3dcompiler_47.dll is loaded at run time.
     add_library(foundry_render STATIC engine/render/Renderer.cpp engine/render/vulkan/VkBackend.cpp engine/render/NoBackends.cpp
-                engine/render/d3d/ShaderCompiler.cpp engine/render/d3d11/D3D11Backend.cpp)
-    target_compile_definitions(foundry_render PRIVATE FOUNDRY_HAS_D3D11)
-    target_link_libraries(foundry_render PUBLIC foundry_platform foundry_vulkan dxgi)
+                engine/render/d3d/ShaderCompiler.cpp engine/render/d3d11/D3D11Backend.cpp
+                engine/render/opengl/GlBackend.cpp)
+    target_compile_definitions(foundry_render PRIVATE FOUNDRY_HAS_D3D11 FOUNDRY_HAS_OPENGL)
+    target_link_libraries(foundry_render PUBLIC foundry_platform foundry_vulkan gdi32)
     if(FOUNDRY_RAYLIB_DIR AND EXISTS ${FOUNDRY_RAYLIB_DIR}/raudio.c)
       enable_language(C)
       add_library(foundry_audio STATIC ${FOUNDRY_RAYLIB_DIR}/raudio.c ${FOUNDRY_RAYLIB_DIR}/utils.c)
