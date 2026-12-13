@@ -414,6 +414,36 @@ static void drawMeshCustom(const Mesh& m, const Material& mat, Matrix t) {
     s.rend.drawCustom(int(mat.shader.id), verts.data(), uint32_t(verts.size()), render::Topo::Triangles, u, tex);
 }
 
+void DrawMeshInstancedColors(Mesh m, Material mat, const Matrix* transforms, const Color* colors, int n) {
+    if (n <= 0 || !transforms || !m.vertices) return;
+    if (!m.vaoId || mat.shader.id == 0) {
+        static bool warned = false;
+        if (!warned) { std::fprintf(stderr, "DrawMeshInstanced: needs an uploaded mesh (UploadMesh) and an instancing shader\n"); warned = true; }
+        return;
+    }
+    State& s = S();
+    render::StdUniforms u{};
+    Matrix pre = s.xformActive ? s.transform : MatrixIdentity();
+    toFloats(MatrixIdentity(), u.model); toFloats(MatrixIdentity(), u.normal);
+    toFloats(s.view, u.view); toFloats(s.proj, u.proj);
+    toFloats(MatrixMultiply(MatrixMultiply(pre, s.view), s.proj), u.mvp);
+    Color tint = mat.maps ? mat.maps[MATERIAL_MAP_ALBEDO].color : WHITE;
+    u.diffuse[0] = tint.r / 255.0f; u.diffuse[1] = tint.g / 255.0f; u.diffuse[2] = tint.b / 255.0f; u.diffuse[3] = tint.a / 255.0f;
+    static std::vector<render::Instance> inst;
+    inst.resize(size_t(n));
+    for (int i = 0; i < n; ++i) {
+        render::Instance& d = inst[size_t(i)];
+        toFloats(transforms[i], d.model);
+        Color c = colors ? colors[i] : WHITE;
+        d.color[0] = c.r / 255.0f; d.color[1] = c.g / 255.0f; d.color[2] = c.b / 255.0f; d.color[3] = c.a / 255.0f;
+    }
+    const int tex = mat.maps ? int(mat.maps[MATERIAL_MAP_ALBEDO].texture.id) : 0;
+    s.rend.drawCustomMeshInstanced(int(mat.shader.id), int(m.vaoId), render::Topo::Triangles, u, tex, inst.data(), uint32_t(n));
+}
+void DrawMeshInstanced(Mesh m, Material mat, const Matrix* transforms, int n) { DrawMeshInstancedColors(m, mat, transforms, nullptr, n); }
+double GetLastFrameRecordMs() { return S().rend.lastRecordMs(); }
+int GetLastFrameDrawCount() { return int(S().rend.lastDrawCount()); }
+
 void DrawMesh(Mesh m, Material mat, Matrix t) {
     if (!m.vertices || m.vertexCount <= 0) return;
     if (S().xformActive) t = MatrixMultiply(t, S().transform);   // rlMultMatrixf: the model transform comes after the per-draw one

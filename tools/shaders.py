@@ -18,7 +18,7 @@ import os, re, subprocess, sys, tempfile, struct
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ATTR_LOC = {"vertexPosition": 0, "vertexTexCoord": 1, "vertexNormal": 2, "vertexColor": 3,
-            "vertexTangent": 4, "vertexTexCoord2": 5}
+            "vertexTangent": 4, "vertexTexCoord2": 5, "instanceTransform": 6, "instanceColor": 10}
 DEFAULT_VS = """#version 330
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;

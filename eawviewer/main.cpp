@@ -5,6 +5,7 @@
 //   eawviewer.exe --steam "C:\Program Files (x86)\Steam\steamapps" [--workshop <id>] [--root <dir>]...
 //                 [--object <type>] [--model <path.alo>] [--lang English]
 //                 [--frames N --screenshot out.png] [--yaw degrees] [--pitch degrees]
+//                 [--fleet N [--no-instancing]]   fleet test: N copies of the model, timings printed at exit
 // Mouse: left-drag orbits, wheel zooms. Everything else is in the panels.
 #include "compat/raylib.hpp"
 #include "ui/rlImGui.hpp"
@@ -201,7 +202,8 @@ LoadedModel loadModel(const eaw::FileSystem& fs, TextureCache& tex, const std::s
 struct Args {
     std::vector<std::string> roots;
     std::string steam, workshop, object, model, shot, lang = "English";
-    int frames = -1;
+    int frames = -1, fleet = 0;
+    bool instancing = true;
     float yaw = 35, pitch = 22;
 };
 
@@ -222,6 +224,8 @@ int main(int argc, char** argv) {
         else if (s == "--screenshot") a.shot = next();
         else if (s == "--yaw") a.yaw = float(std::atof(next().c_str()));
         else if (s == "--pitch") a.pitch = float(std::atof(next().c_str()));
+        else if (s == "--fleet") a.fleet = std::atoi(next().c_str());
+        else if (s == "--no-instancing") a.instancing = false;
     }
     if (!a.steam.empty()) { auto pre = eaw::steamRoots(a.steam, a.workshop); a.roots.insert(a.roots.begin(), pre.begin(), pre.end()); }
 
@@ -253,6 +257,12 @@ int main(int argc, char** argv) {
     int locView = GetShaderLocation(shader, "viewPos"), locSun = GetShaderLocation(shader, "sunDir");
     Material mat = LoadMaterialDefault();
     mat.shader = shader;
+    Shader shaderInst = LoadShaderFromMemory(EAW_MESH_INST_VS, EAW_MESH_INST_FS);
+    if (!shaderInst.id) { std::fprintf(stderr, "eaw instanced mesh shader was not ported (run tools/shaders.py build)\n"); return 1; }
+    int locFlagsI = GetShaderLocation(shaderInst, "matFlags"), locViewI = GetShaderLocation(shaderInst, "viewPos");
+    int locSunI = GetShaderLocation(shaderInst, "sunDir");
+    Material matInst = LoadMaterialDefault();
+    matInst.shader = shaderInst;
 
     TextureCache textures(fs);
     LoadedModel model;
@@ -282,6 +292,13 @@ int main(int argc, char** argv) {
     std::string lastFilter = "\x01";
     std::vector<std::string> filteredModels;
 
+    int fleet = a.fleet;
+    bool instancing = a.instancing;
+    std::vector<Matrix> fleetXf;
+    std::vector<Color> fleetCol;
+    struct { double submitMs = 0, recordMs = 0, frameMs = 0; long draws = 0; int frames = 0, recFrames = 0; } stats;
+    auto resetStats = [&] { stats = {}; };
+
     int frame = 0;
     float spinAngle = 0;
     while (!WindowShouldClose() && (a.frames < 0 || frame < a.frames)) {
@@ -296,25 +313,49 @@ int main(int argc, char** argv) {
         zoom = std::clamp(zoom, 0.3f, 20.0f);
         if (spin) spinAngle += GetFrameTime() * 0.4f;
 
-        // The model is scaled to a radius of 10 units so ships of any size fit the camera's clip range.
+        // Single model: scaled to a radius of 10 units so ships of any size fit the camera's clip range.
+        // Fleet: every ship scaled to radius 1, two factions in facing blocks.
+        const bool fleetMode = fleet > 0 && !model.parts.empty();
         const float R = 10.0f, s = R / model.radius;
         Matrix xf = MatrixMultiply(MatrixTranslate(-model.center.x, -model.center.y, -model.center.z),
                                    MatrixMultiply(MatrixScale(mirror ? -s : s, s, s), MatrixRotateY(spinAngle)));
         float dist = R * zoom * 1.6f;
+        if (fleetMode) {
+            int side = int(std::ceil(std::sqrt(float(fleet))));
+            float spacing = 2.6f, sf = 1.0f / model.radius, t = float(frame) * 0.03f;
+            fleetXf.resize(size_t(fleet));
+            fleetCol.resize(size_t(fleet));
+            Color teamA{(unsigned char)(team[0] * 255), (unsigned char)(team[1] * 255), (unsigned char)(team[2] * 255), 255}, teamB{220, 50, 40, 255};
+            for (int i = 0; i < fleet; ++i) {
+                int gx = i % side, gz = i / side;
+                bool b = gx >= side / 2;   // right half is the other faction, turned to face the left half
+                float x = (float(gx) - float(side - 1) * 0.5f) * spacing + (b ? spacing : -spacing);
+                float z = (float(gz) - float(side - 1) * 0.5f) * spacing;
+                float y = 0.6f * std::sin(float(i) * 12.9898f) + 0.15f * std::sin(t + float(i));   // stacked a little, bobbing
+                fleetXf[size_t(i)] = MatrixMultiply(MatrixTranslate(-model.center.x, -model.center.y, -model.center.z),
+                                     MatrixMultiply(MatrixScale(mirror ? -sf : sf, sf, sf),
+                                     MatrixMultiply(MatrixRotateY(b ? PI : 0.0f), MatrixTranslate(x, y, z))));
+                fleetCol[size_t(i)] = b ? teamB : teamA;
+            }
+            dist = (float(side) * spacing * 0.75f + 6.0f) * zoom * 0.6f;
+        }
         Vector3 eye{std::cos(pitch) * std::sin(yaw) * dist, std::sin(pitch) * dist, std::cos(pitch) * std::cos(yaw) * dist};
         Camera3D cam{eye, {0, 0, 0}, {0, 1, 0}, 45, CAMERA_PERSPECTIVE};
 
         BeginDrawing();
         ClearBackground({14, 16, 24, 255});
         BeginMode3D(cam);
-        DrawGrid(20, 2.0f);
+        if (!fleetMode) DrawGrid(20, 2.0f);
         float teamV[4] = {team[0], team[1], team[2], 1};
         float sun[3] = {-0.45f, -0.75f, -0.5f};
         float view[3] = {eye.x, eye.y, eye.z};
         SetShaderValue(shader, locTeam, teamV, SHADER_UNIFORM_VEC4);
         SetShaderValue(shader, locSun, sun, SHADER_UNIFORM_VEC3);
         SetShaderValue(shader, locView, view, SHADER_UNIFORM_VEC3);
+        SetShaderValue(shaderInst, locSunI, sun, SHADER_UNIFORM_VEC3);
+        SetShaderValue(shaderInst, locViewI, view, SHADER_UNIFORM_VEC3);
         rlDisableBackfaceCulling();
+        auto submitStart = Clock::now();
         // Opaque first, then alpha, then additive without depth writes.
         for (Blend pass : {Blend::Opaque, Blend::Alpha, Blend::Additive}) {
             if (pass == Blend::Alpha) BeginBlendMode(BLEND_ALPHA);
@@ -323,19 +364,39 @@ int main(int argc, char** argv) {
                 if (p.blend != pass || (p.shadow && !showShadow) || (p.hiddenMesh && !showHidden)) continue;
                 float flags[4] = {p.colorize ? 1.0f : 0.0f, pass == Blend::Alpha ? 1.0f : 0.0f, pass == Blend::Additive ? 1.0f : 0.0f,
                                   pass == Blend::Alpha ? 1.0f : 0.0f};
-                SetShaderValue(shader, locFlags, flags, SHADER_UNIFORM_VEC4);
-                mat.maps[MATERIAL_MAP_ALBEDO].texture = p.tex;
-                mat.maps[MATERIAL_MAP_ALBEDO].color = p.shadow ? Color{40, 40, 40, 120} : WHITE;
-                DrawMesh(p.mesh, mat, xf);
+                Color tint = p.shadow ? Color{40, 40, 40, 120} : WHITE;
+                if (!fleetMode) {
+                    SetShaderValue(shader, locFlags, flags, SHADER_UNIFORM_VEC4);
+                    mat.maps[MATERIAL_MAP_ALBEDO].texture = p.tex;
+                    mat.maps[MATERIAL_MAP_ALBEDO].color = tint;
+                    DrawMesh(p.mesh, mat, xf);
+                } else if (instancing) {   // one draw per part for the whole fleet
+                    SetShaderValue(shaderInst, locFlagsI, flags, SHADER_UNIFORM_VEC4);
+                    matInst.maps[MATERIAL_MAP_ALBEDO].texture = p.tex;
+                    matInst.maps[MATERIAL_MAP_ALBEDO].color = tint;
+                    DrawMeshInstancedColors(p.mesh, matInst, fleetXf.data(), fleetCol.data(), fleet);
+                } else {                   // one draw per part per ship, as the original engine does
+                    SetShaderValue(shader, locFlags, flags, SHADER_UNIFORM_VEC4);
+                    mat.maps[MATERIAL_MAP_ALBEDO].texture = p.tex;
+                    mat.maps[MATERIAL_MAP_ALBEDO].color = tint;
+                    for (int i = 0; i < fleet; ++i) {
+                        Color c = fleetCol[size_t(i)];
+                        float tc[4] = {c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1};
+                        SetShaderValue(shader, locTeam, tc, SHADER_UNIFORM_VEC4);
+                        DrawMesh(p.mesh, mat, fleetXf[size_t(i)]);
+                    }
+                }
             }
             if (pass != Blend::Opaque) { EndBlendMode(); }
             if (pass == Blend::Additive) rlEnableDepthMask();
         }
+        double submitMs = std::chrono::duration<double, std::milli>(Clock::now() - submitStart).count();
+        if (frame >= 5) { stats.submitMs += submitMs; ++stats.frames; }
         rlEnableBackfaceCulling();
-        if (showMarkers)
+        if (showMarkers && !fleetMode)
             for (const Marker& m : model.markers) DrawSphere(Vector3Transform(m.pos, xf), 0.18f, m.proxy ? Color{255, 170, 40, 255} : Color{80, 255, 120, 255});
         EndMode3D();
-        if (showMarkers && labels)
+        if (showMarkers && labels && !fleetMode)
             for (const Marker& m : model.markers) {
                 Vector2 p = GetWorldToScreen(Vector3Transform(m.pos, xf), cam);
                 DrawText(m.name.c_str(), int(p.x) + 6, int(p.y) - 6, 10, m.proxy ? Color{255, 200, 120, 255} : Color{150, 255, 170, 255});
@@ -418,6 +479,13 @@ int main(int argc, char** argv) {
             ImGui::Checkbox("Hardpoints/proxies", &showMarkers); ImGui::SameLine(); ImGui::Checkbox("Labels", &labels);
             ImGui::Checkbox("Hidden meshes", &showHidden); ImGui::SameLine(); ImGui::Checkbox("Shadow meshes", &showShadow);
             ImGui::Checkbox("Mirror X", &mirror); ImGui::SameLine(); ImGui::Checkbox("Spin", &spin);
+            ImGui::SeparatorText("Fleet test");
+            if (ImGui::SliderInt("Ships", &fleet, 0, 5000)) resetStats();
+            if (ImGui::Checkbox("GPU instancing", &instancing)) resetStats();
+            if (stats.frames > 0 && stats.recFrames > 0) {
+                ImGui::Text("draw submit %.2f ms, Vulkan record %.2f ms", stats.submitMs / stats.frames, stats.recordMs / stats.recFrames);
+                ImGui::Text("%.0f draws/frame, frame %.1f ms", double(stats.draws) / stats.recFrames, stats.frameMs / stats.recFrames);
+            }
             ImGui::SeparatorText("Data");
             ImGui::Text("%zu MEGs, %zu loose files, mounted in %.2fs", fs.stats().megArchives, fs.stats().looseFiles, fs.stats().mountSeconds);
             if (haveDb)
@@ -428,11 +496,20 @@ int main(int argc, char** argv) {
         ImGui::End();
         rlImGuiEnd();
         EndDrawing();
+        if (frame >= 6) {   // the renderer's numbers describe the frame that just ended
+            stats.recordMs += GetLastFrameRecordMs(); stats.draws += GetLastFrameDrawCount(); stats.frameMs += GetFrameTime() * 1000.0; ++stats.recFrames;
+        }
         ++frame;
     }
+    if (fleet > 0 && stats.frames > 0 && stats.recFrames > 0)
+        std::printf("fleet %d ships (model has %zu mesh parts), %s: %.0f draws/frame, draw submit %.3f ms, Vulkan record %.3f ms, frame %.1f ms (%d frames)\n",
+                    fleet, model.parts.size(), instancing ? "instanced" : "one draw per ship", double(stats.draws) / stats.recFrames,
+                    stats.submitMs / stats.frames, stats.recordMs / stats.recFrames, stats.frameMs / stats.recFrames, stats.frames);
     unloadModel(model);
     textures.clear();
     UnloadMaterial(mat);   // frees the map array; the shader is unloaded below
+    UnloadMaterial(matInst);
+    UnloadShader(shaderInst);
     UnloadShader(shader);
     rlImGuiShutdown();
     CloseWindow();

@@ -3,9 +3,9 @@ in vec2 fragTexCoord;
 in vec3 fragNormal;
 in vec3 fragPos;
 in vec4 fragColor;
+in vec4 fragTeam;
 uniform sampler2D texture0;
 uniform vec4 colDiffuse;
-uniform vec4 teamColor;
 uniform vec4 matFlags;
 uniform vec3 viewPos;
 uniform vec3 sunDir;
@@ -15,7 +15,7 @@ void main()
     vec4 tex = texture(texture0, fragTexCoord);
     vec3 base = tex.rgb * colDiffuse.rgb * fragColor.rgb;
     float alpha = tex.a * colDiffuse.a;
-    if (matFlags.x > 0.5) { base = mix(base, base * teamColor.rgb * 1.6, tex.a); alpha = colDiffuse.a; }
+    if (matFlags.x > 0.5) { base = mix(base, base * fragTeam.rgb * 1.6, tex.a); alpha = colDiffuse.a; }
     if (matFlags.y > 0.5 && alpha < 0.5) discard;
     if (matFlags.z > 0.5) { finalColor = vec4(base * alpha, 1.0); return; }
     vec3 n = normalize(fragNormal);

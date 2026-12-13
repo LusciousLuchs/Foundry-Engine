@@ -8,16 +8,19 @@ in vec4 vertexColor;
 uniform mat4 mvp;
 uniform mat4 matModel;
 uniform mat4 matNormal;
+uniform vec4 teamColor;
 out vec2 fragTexCoord;
 out vec3 fragNormal;
 out vec3 fragPos;
 out vec4 fragColor;
+out vec4 fragTeam;
 void main()
 {
     fragTexCoord = vertexTexCoord;
     fragNormal = normalize((matNormal * vec4(vertexNormal, 0.0)).xyz);
     fragPos = (matModel * vec4(vertexPosition, 1.0)).xyz;
     fragColor = vertexColor;
+    fragTeam = teamColor;
     gl_Position = mvp * vec4(vertexPosition, 1.0);
 }
 )GLSL";
@@ -26,9 +29,9 @@ in vec2 fragTexCoord;
 in vec3 fragNormal;
 in vec3 fragPos;
 in vec4 fragColor;
+in vec4 fragTeam;
 uniform sampler2D texture0;
 uniform vec4 colDiffuse;
-uniform vec4 teamColor;
 uniform vec4 matFlags;
 uniform vec3 viewPos;
 uniform vec3 sunDir;
@@ -38,7 +41,63 @@ void main()
     vec4 tex = texture(texture0, fragTexCoord);
     vec3 base = tex.rgb * colDiffuse.rgb * fragColor.rgb;
     float alpha = tex.a * colDiffuse.a;
-    if (matFlags.x > 0.5) { base = mix(base, base * teamColor.rgb * 1.6, tex.a); alpha = colDiffuse.a; }
+    if (matFlags.x > 0.5) { base = mix(base, base * fragTeam.rgb * 1.6, tex.a); alpha = colDiffuse.a; }
+    if (matFlags.y > 0.5 && alpha < 0.5) discard;
+    if (matFlags.z > 0.5) { finalColor = vec4(base * alpha, 1.0); return; }
+    vec3 n = normalize(fragNormal);
+    vec3 v = normalize(viewPos - fragPos);
+    if (dot(n, v) < 0.0) n = -n;
+    vec3 l = normalize(-sunDir);
+    float diff = max(dot(n, l), 0.0);
+    float spec = pow(max(dot(n, normalize(l + v)), 0.0), 32.0) * 0.35;
+    float hemi = 0.5 + 0.5 * n.y;
+    vec3 ambient = mix(vec3(0.10, 0.10, 0.13), vec3(0.24, 0.25, 0.30), hemi);
+    vec3 c = base * (ambient + diff * vec3(1.0, 0.97, 0.92)) + spec * vec3(1.0);
+    finalColor = vec4(c, matFlags.w > 0.5 ? alpha : 1.0);
+}
+)GLSL";
+static const char* EAW_MESH_INST_VS = R"GLSL(#version 330
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+in vec3 vertexNormal;
+in vec4 vertexColor;
+in mat4 instanceTransform;
+in vec4 instanceColor;
+uniform mat4 mvp;
+out vec2 fragTexCoord;
+out vec3 fragNormal;
+out vec3 fragPos;
+out vec4 fragColor;
+out vec4 fragTeam;
+void main()
+{
+    vec4 world = instanceTransform * vec4(vertexPosition, 1.0);
+    fragTexCoord = vertexTexCoord;
+    fragNormal = normalize(mat3(instanceTransform) * vertexNormal);
+    fragPos = world.xyz;
+    fragColor = vertexColor;
+    fragTeam = instanceColor;
+    gl_Position = mvp * world;
+}
+)GLSL";
+static const char* EAW_MESH_INST_FS = R"GLSL(#version 330
+in vec2 fragTexCoord;
+in vec3 fragNormal;
+in vec3 fragPos;
+in vec4 fragColor;
+in vec4 fragTeam;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+uniform vec4 matFlags;
+uniform vec3 viewPos;
+uniform vec3 sunDir;
+out vec4 finalColor;
+void main()
+{
+    vec4 tex = texture(texture0, fragTexCoord);
+    vec3 base = tex.rgb * colDiffuse.rgb * fragColor.rgb;
+    float alpha = tex.a * colDiffuse.a;
+    if (matFlags.x > 0.5) { base = mix(base, base * fragTeam.rgb * 1.6, tex.a); alpha = colDiffuse.a; }
     if (matFlags.y > 0.5 && alpha < 0.5) discard;
     if (matFlags.z > 0.5) { finalColor = vec4(base * alpha, 1.0); return; }
     vec3 n = normalize(fragNormal);

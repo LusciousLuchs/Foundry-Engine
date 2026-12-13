@@ -64,6 +64,8 @@ GPU-driven indirect draws, frame arenas, bindless textures. Profile with Tracy.
 - [x] Sun shadow map (2048², orthographic fit via `SetShadowBounds`, 3x3 hardware PCF, normal-offset bias)
 - [ ] Cascaded shadows, point-light shadows, PBR materials, SSAO, clustered lights beyond 8
 - [x] GPU-resident meshes for custom-shader draws (`UploadMesh`/`UnloadMesh`/`UpdateMeshBuffer`; static = device-local, dynamic = per-frame-slot copies). The built-in lit path (editor, demos) still transforms vertices on the CPU.
+- [x] GPU instancing: `DrawMeshInstanced` / `DrawMeshInstancedColors` (resident mesh, per-instance mat4 + colour in a
+  per-frame instance buffer, binding 1; shaders read `in mat4 instanceTransform;` and `in vec4 instanceColor;`)
 - [ ] Render graph
 
 ### Running the triangle headless (Linux dev box)

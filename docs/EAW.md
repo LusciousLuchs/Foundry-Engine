@@ -18,6 +18,7 @@ memory headroom. Nothing from the game is included in this repository; every too
 | `eawinspect` CLI: mounts, ls, which, cat, extract, objects, object, text, model, **verify**, meg list/extract/pack | `tools/eawinspect.cpp` | |
 | `eawviewer`: browse object types / model files, render with textures, faction colour, hardpoints, proxies | `eawviewer/main.cpp` | runs under Wine + lavapipe |
 | `eaw_fixture`: writes a small synthetic data tree (and `--bulk N` for load benchmarks) | `tools/eaw_fixture.cpp` | |
+| GPU instancing in Foundry (`DrawMeshInstanced`, per-instance faction colour) + viewer fleet test | `engine/render`, `engine/compat` | runs under Wine + lavapipe |
 
 Every parser was also run against 40,000 randomly corrupted inputs under AddressSanitizer/UBSan without a crash;
 corrupt files produce an error or warning, not a crash.
@@ -49,6 +50,8 @@ what moves this from "tested on synthetic files" to "tested on the game".
 eawviewer.exe --steam "C:\Program Files (x86)\Steam\steamapps" --workshop <id>
 eawviewer.exe --root <dir> [--object <TypeName> | --model <file.alo>] [--lang English]
 ```
+`--fleet N` (or the "Fleet test" slider) draws N copies of the model as two opposing fleets; "GPU instancing"
+switches between one draw per ship and one draw per mesh part, and the panel shows the CPU cost of each.
 Left-drag orbits, mouse wheel zooms. The left panel filters object types (or raw model files); the right panel shows the
 type's display name, variant chain, a few stats, the model's source (which MEG or loose file), meshes and any missing
 textures. Models are scaled to fit the view; their real size is shown in the panel.
@@ -72,6 +75,21 @@ variants). `eawinspect objects`, Release build, 4-core container:
 This is synthetic data, far larger than any real mod's object XML; it shows the loader scales with cores, not what
 Thrawn's Revenge will measure.
 
+**Fleet rendering** (`eawviewer --fleet N [--no-instancing]`, fixture frigate: 2 drawn mesh parts per ship, two
+factions with per-ship faction colour). CPU per frame, Release build under Wine:
+
+| ships | mode | draws/frame | draw submit | Vulkan record | CPU total |
+|---|---|---|---|---|---|
+| 1,000 | one draw per ship per part | 2,005 | 0.33 ms | 0.52 ms | 0.85 ms |
+| 1,000 | GPU instancing | 7 | 0.06 ms | 0.01 ms | 0.07 ms |
+| 5,000 | one draw per ship per part | 10,005 | 1.50 ms | 2.47 ms | 3.97 ms |
+| 5,000 | GPU instancing | 7 | 0.21 ms | 0.01 ms | 0.22 ms |
+
+Instanced, the draw count no longer grows with the fleet, and the CPU cost is copying one 80-byte record per ship.
+The per-ship baseline is Foundry on Vulkan, which is already far cheaper per draw than a DirectX 9 driver, so
+this table does not measure the original game. Frame times here (51-200 ms) come from the software rasteriser
+(lavapipe) running on the CPU and say nothing about a real GPU.
+
 ## Why large mods run slowly, and what this engine changes
 
 The Steam release already ships a 64-bit executable, so address space alone is not what holds big mods back. The
@@ -79,16 +97,16 @@ likely costs, to be confirmed by profiling the original with a large mod:
 1. **One simulation thread.** Every unit, projectile, hardpoint and script tick runs serially. Plan: fixed-tick
    deterministic simulation on a job system (Foundry's `core/` roadmap), with systems split by data (movement,
    targeting, weapons, damage) so large fleet battles use every core.
-2. **Draw-call-bound DirectX 9 rendering.** Each ship and hardpoint is its own set of draws. Plan: Vulkan, GPU-resident
-   meshes (already in Foundry: ~0.3 µs CPU per resident draw, independent of mesh size), instancing of identical
-   ships, BC textures uploaded compressed instead of expanded.
+2. **Draw-call-bound DirectX 9 rendering.** Each ship and hardpoint is its own set of draws. Foundry now has Vulkan
+   GPU instancing (`DrawMeshInstanced`): identical ships, fighters in squadrons and repeated hardpoints become one
+   draw per mesh part (table above). Still to do: BC textures uploaded compressed instead of expanded.
 3. **Script overhead.** Galactic conquest and AI run in Lua 5.0 on the main thread. Plan: a Lua 5.x VM with the
    game's script API reimplemented, scheduled off the simulation's critical path where the API allows it.
 4. **Load times.** Object XML, models and textures load serially. Already done for XML (table above); the same
    worker pool will stream models and textures.
 
 ## Roadmap to running Thrawn's Revenge
-1. ~~Data layer, CLI, model viewer~~ (this milestone). Next: confirm formats on real files via `verify`.
+1. ~~Data layer, CLI, model viewer~~, ~~GPU instancing~~. Next: confirm formats on real files via `verify`.
 2. Full Alamo material set (bump/spec/colorize/alpha/additive/scroll shaders, their parameters), BC texture upload,
    ALA animations and skinned meshes, particle systems (`0x900` chunks are detected but not rendered).
 3. Maps: space and land tactical maps (`.ted`), terrain, skydomes, props.
@@ -103,6 +121,6 @@ Multiplayer compatibility with the original game is not a goal.
     engine/eaw/      Common (CRC32, paths, reader), Meg, FileSystem, Xml, GameObjects, TextDb, Dds, Alo
     tools/           eawinspect.cpp, eaw_fixture.cpp
     eawviewer/       the viewer (Windows; Dear ImGui + Foundry compat layer)
-    shaders/eaw/     viewer mesh shader (GLSL 330, ported to SPIR-V by tools/shaders.py)
+    shaders/eaw/     viewer mesh shaders, single and instanced (GLSL 330, ported to SPIR-V by tools/shaders.py)
     tests/           eaw_tests.cpp (+ ctest runs eaw_fixture and eawinspect end to end)
 The data layer is plain C++20 with no platform code, so it builds and tests natively as well as for Windows.

@@ -29,6 +29,10 @@ struct Vertex {                      // 36 bytes; attribute locations 0..3 match
 using Vertex3D = Vertex;             // (zero normal = unlit)
 struct Vertex2D { float x, y; uint8_t r, g, b, a; };
 
+// Per-instance data for instanced draws: model matrix (column-major, raylib/GL convention) and a colour.
+// Shaders read them as `in mat4 instanceTransform;` (locations 6..9) and `in vec4 instanceColor;` (location 10).
+struct Instance { float model[16]; float color[4]; };   // 80 bytes
+
 enum class Blend : uint8_t { Off, Alpha, Additive, Multiplied };
 enum class Topo : uint8_t { Triangles, Lines };
 constexpr int kMaxPointLights = 8;
@@ -106,6 +110,10 @@ public:
     void updateMeshAttribute(int id, int attrib, const void* data, size_t bytes, size_t byteOffset);   // raylib attrib: 0 pos, 1 uv, 2 normal, 3 colour
     void destroyMesh(int id);                                                       // freed once the GPU is done with it
     void drawCustomMesh(int shader, int mesh, Topo topo, const StdUniforms& u, int texture);
+    // One draw of `n` copies of a resident mesh. The shader must declare `instanceTransform` (and may declare
+    // `instanceColor`); `u` carries the shared uniforms (mvp = view * projection, as raylib's DrawMeshInstanced).
+    void drawCustomMeshInstanced(int shader, int mesh, Topo topo, const StdUniforms& u, int texture, const Instance* inst, uint32_t n);
+    uint32_t droppedInstances() const { return droppedInst_; }
     // Draw with a ported shader. Vertices are in the space the shader expects (mesh-local for 3D,
     // pixels for 2D); matrices come in `u`. texture 0 = white.
     void drawCustom(int shader, const Vertex* v, uint32_t n, Topo topo, const StdUniforms& u, int texture);
@@ -133,6 +141,9 @@ public:
     bool inFrame() const { return inFrame_; }
     rhi::vk::Context& context() { return ctx_; }
     uint32_t droppedVertices() const { return dropped_; }
+    // CPU time the last frame spent recording draw commands (passes only; excludes submit/present), and its draw count.
+    double lastRecordMs() const { return recordMs_; }
+    uint32_t lastDrawCount() const { return drawCount_; }
 
 private:
     struct State {
@@ -148,7 +159,9 @@ private:
         bool overlay = false;
         int shader = 0, segment = -1, texture = 0, mesh = 0;
         uint8_t pass = 0;                // 0 = window, k > 0 = passes_[k]
+        bool instanced = false;          // binding 1 = this frame's instance buffer
         uint32_t first = 0, count = 0, uboOffset = 0;
+        uint32_t firstInstance = 0, instanceCount = 1;
     };
     struct Shader {
         VkShaderModule vs = nullptr, fs = nullptr;
@@ -172,7 +185,7 @@ private:
     };
     struct Pass { int target = 0; float clear[4]{0, 0, 0, 1}; bool clearSet = false; };
     struct Target { rhi::vk::Image color, depth; int texture = 0, w = 0, h = 0; bool used = false; };
-    struct FrameRes { rhi::vk::Buffer verts, ubo, lights; VkDescriptorSet lightSet = nullptr, dynSet = nullptr; };
+    struct FrameRes { rhi::vk::Buffer verts, ubo, lights, instances; VkDescriptorSet lightSet = nullptr, dynSet = nullptr; };
 
     bool createPipelineLayouts();
     VkPipeline getPipeline(const Cmd& c);
@@ -207,6 +220,8 @@ private:
     bool inFrame_ = false, overlay_ = false;
     int slot_ = 0, curSeg_ = -1;
     uint32_t nVerts_ = 0, maxVerts_ = 0, uboUsed_ = 0, uboSize_ = 0, dropped_ = 0;
+    uint32_t nInst_ = 0, maxInst_ = 0, droppedInst_ = 0, drawCount_ = 0;
+    double recordMs_ = 0;
     State st_;
     std::vector<Cmd> cmds_;
     std::vector<std::vector<float>> segs_;      // 20 floats each: viewProj + camPos

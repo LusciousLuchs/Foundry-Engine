@@ -226,6 +226,14 @@ void DrawSphereWires(Vector3 center, float radius, int rings, int slices, Color 
 void DrawPlane(Vector3 center, Vector2 size, Color c);
 void DrawGrid(int slices, float spacing);
 void DrawMesh(Mesh mesh, Material material, Matrix transform);
+// One GPU draw for many copies (raylib semantics): the mesh must be uploaded (UploadMesh) and the material's shader
+// must read `in mat4 instanceTransform;`; its `mvp` uniform is view * projection. Foundry extension: per-instance
+// colours reach the shader as `in vec4 instanceColor;` (white when `colors` is null).
+void DrawMeshInstanced(Mesh mesh, Material material, const Matrix* transforms, int instances);
+void DrawMeshInstancedColors(Mesh mesh, Material material, const Matrix* transforms, const Color* colors, int instances);
+// Foundry extension: renderer stats of the last finished frame (CPU ms spent recording draw commands, draws recorded).
+double GetLastFrameRecordMs();
+int GetLastFrameDrawCount();
 
 Mesh GenMeshPlane(float width, float length, int resX, int resZ);
 Mesh GenMeshCube(float width, float height, float length);
