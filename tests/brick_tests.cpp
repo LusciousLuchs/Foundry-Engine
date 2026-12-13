@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
         foundry::scene::Scene sc; sc.setBaseDir(root + "/obj_lod/");
         sc.exec("mesh a file=brick_2x4.obj pos=0.013,0.5,0.001");
         sc.exec("mesh b file=brick_2x4.obj pos=5,0.5,0.002");
-        auto r1 = sc.exec("place a"); auto r2 = sc.exec("place b 0.004,0.002");
+        auto r1 = sc.exec("place a"); auto r2 = sc.exec("place b 0.019,0.003");
         foundry::scene::BrickInfo bi; bool isBrick = sc.brickInfo(*sc.find("a"), bi);
         bool ok = r1.ok && r2.ok && isBrick && bi.studsX == 2 && bi.studsZ == 4 && std::fabs(sc.find("a")->pos.y) < 1e-6f
                && std::fabs(sc.find("b")->pos.y - 0.0096f) < 1e-5f && std::fabs(sc.find("a")->pos.x - 0.016f) < 1e-6f;
