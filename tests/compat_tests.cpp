@@ -42,6 +42,13 @@ int main() {
     CHECK(foundry::render::findPortedShader(vs, vs) == nullptr);
     CHECK(foundry::render::findPortedShaderByName("gunsmith_lit") != nullptr);
     CHECK(foundry::render::findPortedShaderByName("builtin_default") != nullptr);
+    {   // every ported shader carries GLSL (OpenGL) and HLSL (Direct3D) versions
+        const auto* lit = foundry::render::findPortedShaderByName("gunsmith_lit");
+        CHECK(lit && lit->glslVs && lit->glslFs && lit->hlslVs && lit->hlslFs);
+    }
+    CHECK(SetGraphicsApi("d3d11") && foundry::render::Renderer::preferredApi() == foundry::render::Api::D3D11);
+    CHECK(!SetGraphicsApi("glide"));
+    CHECK(SetGraphicsApi("auto") && foundry::render::Renderer::preferredApi() == foundry::render::Api::Auto);
 
     // generated images
     Image im = GenImageColor(4, 4, Color{10, 20, 30, 255});

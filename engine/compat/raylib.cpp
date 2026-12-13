@@ -111,7 +111,10 @@ void InitWindow(int w, int h, const char* title) {
     State& s = S();
     if (s.ready) return;
     if (!s.win.create(title, w, h)) { std::fprintf(stderr, "InitWindow: window creation failed\n"); std::exit(1); }
-    if (!s.rend.init(s.win)) { std::fprintf(stderr, "InitWindow: Vulkan 1.3 not available\n"); std::exit(1); }
+    if (!s.rend.init(s.win)) {
+        std::fprintf(stderr, "InitWindow: no graphics API could start (tried Vulkan 1.3, Direct3D 12, Direct3D 11, OpenGL 3.3)\n");
+        std::exit(1);
+    }
     s.ready = true;
     s.rend.setImageWriter(writeScreenshot);
     s.rend.setMsaa((s.configFlags & FLAG_MSAA_4X_HINT) != 0);
@@ -857,6 +860,15 @@ void BeginScissorMode(int x, int y, int w, int h) { S().rend.setScissor(true, x,
 void EndScissorMode() { S().rend.setScissor(false, 0, 0, 0, 0); }
 
 // ================= lighting extensions =================
+bool SetGraphicsApi(const char* id) {
+    render::Api a;
+    if (!id || !render::apiFromId(id, a)) return false;
+    render::Renderer::setPreferredApi(a);
+    return true;
+}
+const char* GetGraphicsApiName() { return render::apiName(S().rend.api()); }
+const char* GetGraphicsApiId() { return render::apiId(S().rend.api()); }
+const char* GetGraphicsDeviceName() { return S().ready ? S().rend.deviceName() : ""; }
 void SetSunLight(Vector3 d, Color c, float k) { S().rend.setSun(d.x, d.y, d.z, c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, k); }
 void SetAmbientLight(Color sky, Color gnd) {
     auto lin = [](unsigned char v) { return std::pow(v / 255.0f, 2.2f); };

@@ -350,6 +350,14 @@ void SetShadowBounds(Vector3 center, float radius);   // sun shadow map covers t
 void EnableShadows(bool enabled);
 bool AddPointLight(Vector3 position, float range, Color color, float intensity);   // per frame
 
+// ---- Foundry graphics API selection (no raylib equivalent) ----
+// "auto" (default: Vulkan, then Direct3D 12, Direct3D 11, OpenGL), "vulkan", "d3d12", "d3d11" or "opengl".
+// Call before InitWindow. If the chosen API can't start, the others are tried in the usual order.
+bool SetGraphicsApi(const char* id);           // false for an unknown id
+const char* GetGraphicsApiName();              // after InitWindow: "Vulkan", "Direct3D 12", ...
+const char* GetGraphicsApiId();                // "vulkan", "d3d12", ...
+const char* GetGraphicsDeviceName();           // the GPU, as the driver names it
+
 } // namespace foundry::compat
 
 extern "C" {   // file-name helpers with C linkage (raylib's rcore; also used by raudio.c)

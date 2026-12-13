@@ -3,12 +3,12 @@
 ## Platform policy
 Windows x64 only, cross-compiled with llvm-mingw (`cmake/mingw-toolchain.cmake`).
 Linux users run the .exe under Wine-GE/Proton-GE: Wine forwards Vulkan (winevulkan)
-and OpenGL to the native driver, so both RHI backends work there. No native Linux
-code paths. Rule: no APIs that Wine lacks (stick to Vulkan 1.3 core, plain Win32).
-Consequence: OpenGL stays as a fallback backend, not a Linux requirement.
+and OpenGL to the native driver and translates Direct3D (wined3d / vkd3d / DXVK), so every
+backend works there. No native Linux code paths. Rule: no APIs that Wine lacks (Vulkan 1.3
+core, Direct3D 11/12 at feature level 11_0, OpenGL 3.3 core, plain Win32).
 
 ## Goals
-Lightweight, fast, good lighting, reasonable physics, Vulkan primary, OpenGL supported.
+Lightweight, fast, good lighting, reasonable physics; runs on Vulkan, Direct3D 12, Direct3D 11 and OpenGL.
 
 ## Layers
     core/      math, memory arenas, job system, logging
@@ -54,6 +54,32 @@ GPU-driven indirect draws, frame arenas, bindless textures. Profile with Tracy.
 - [x] Text (built-in bitmap font), textures, shaders. - [ ] fonts from files, DrawModel, camera helpers (UpdateCamera)
 - [x] Shaders (LoadShaderFromMemory/SetShaderValue) and rlgl state; matrix-stack calls still missing
 - [ ] Dear ImGui backend for the RHI
+
+## Graphics APIs
+`render/Renderer` is an API-neutral front end: it batches draws, tracks state, owns resource ids and snapshots uniforms. A
+`render::Backend` (`render/Backend.hpp`) turns each finished frame into API calls:
+
+| Backend | File | Needs |
+|---|---|---|
+| Vulkan 1.3 | `render/vulkan/VkBackend.cpp` | vulkan-1.dll, dynamic rendering + sync2 |
+| Direct3D 12 | `render/d3d12/D3D12Backend.cpp` | Windows 10, feature level 11_0, d3dcompiler_47.dll |
+| Direct3D 11 | `render/d3d11/D3D11Backend.cpp` | feature level 11_0, d3dcompiler_47.dll (Windows 7 works with it installed) |
+| OpenGL 3.3 core | `render/opengl/GlBackend.cpp` | WGL_ARB_create_context |
+
+Every DLL is loaded at run time, so a missing API only means the next one is tried (order: Vulkan, D3D12, D3D11, OpenGL;
+`Renderer::setPreferredApi` / compat `SetGraphicsApi` put one first, `FOUNDRY_GFX` forces one).
+
+Shared rules, so all four draw the same image:
+- Matrices arrive in OpenGL convention. Built-in shaders (`render/BuiltinShaders.hpp` for HLSL/GLSL, `shaders/*.vert|frag` for
+  Vulkan) convert clip space themselves; for ported shaders the front end rewrites the `mvp` uniform as
+  `Backend::clipConvention()` asks (Vulkan: flip y in the window; Direct3D: flip y in render targets; both: z to 0..1).
+- Render-target contents keep OpenGL's row order (row 0 = bottom) everywhere, so games that flip render textures for OpenGL
+  look right on every API.
+- Scissor and viewport rectangles count rows from the top of the window.
+- The window pass is drawn into an offscreen target (4x MSAA when on) and resolved/copied to the swap chain; that copy also
+  serves screenshots.
+- Ported shaders: Vulkan runs SPIR-V, OpenGL the game's original GLSL (uniforms set with glUniform* from the same std140 block),
+  Direct3D an HLSL translation by spirv-cross compiled at run time.
 
 ## Vulkan status
 - [x] `rhi/vulkan/VkContext`: Vulkan 1.3 instance/device/swapchain, dynamic rendering + sync2, frame sync, resize, screenshot readback. vulkan-1.dll is loaded at runtime.
@@ -122,7 +148,8 @@ block, which is snapshotted per draw (so changing a uniform between two `DrawMes
 Adding or changing a shader:
 1. Put the GLSL in `shaders/<set>/<name>.vs.glsl` / `.fs.glsl` (no `.vs` = raylib's default vertex shader), byte-identical to the
    string the game passes. `tools/shaders.py extract <game/src>` copies the game's current shaders; run it again when they change.
-2. `tools/shaders.py build` regenerates `PortedShaders.inc` (needs `glslangValidator`); commit the result.
+2. `tools/shaders.py build` regenerates `PortedShaders.inc` (needs `glslangValidator` and `spirv-cross`); commit the result.
+   Each entry carries the SPIR-V (Vulkan), the original GLSL (OpenGL) and an HLSL translation (Direct3D).
 Translation rules and limits: uniforms of type float/int/vec2-4/ivec2-4/mat4 and `sampler2D texture0..N` (only `texture0`
 is bound so far); array uniforms use std140 16-byte strides; `gl_FragCoord` is flipped to GL's bottom-left origin; standard
 uniforms `mvp matModel matNormal matView matProjection colDiffuse` are filled automatically. A shader pair that was not
