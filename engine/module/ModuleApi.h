@@ -59,7 +59,7 @@ typedef struct FoundryApi {
     /* Console commands that appear in the editor console. `fn` receives the text after the command name. */
     void (*register_command)(void* host, const char* name, const char* help, FoundryCommandFn fn, void* user);
 
-    /* Added in the same version, check size: networking (see foundry_net) */
+    /* Reserved for networking access from modules (not implemented yet; always NULL). */
     void* net;          /* NULL when the host has no network session */
 } FoundryApi;
 
