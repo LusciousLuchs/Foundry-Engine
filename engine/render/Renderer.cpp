@@ -11,6 +11,7 @@
 #include "rhi/vulkan/shaders/sky.vert.spv.h"
 #include "rhi/vulkan/shaders/sky.frag.spv.h"
 #include "compat/raymath.hpp"
+#include "core/Profile.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1001,6 +1002,7 @@ void Renderer::fitShadows(float lvp[4][16]) {
 
 // Assigns point lights to a 16 x 9 x 24 froxel grid of the main camera (exponential depth slices).
 void Renderer::buildClusters(FrameRes& R) {
+    FOUNDRY_ZONE("render.clusters");
     FrameUBO& U = frame_u_;
     clustered_ = false;
     U.counts[3] = 0;
@@ -1075,6 +1077,7 @@ void Renderer::buildClusters(FrameRes& R) {
 
 void Renderer::endFrame() {
     if (!inFrame_) return;
+    FOUNDRY_ZONE("render.endFrame");
     const Fns& f = ctx_.fn();
     VkCommandBuffer cmd = frame_.cmd;
     FrameRes& R = res_[slot_];

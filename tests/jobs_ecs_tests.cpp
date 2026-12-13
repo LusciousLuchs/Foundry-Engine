@@ -3,6 +3,7 @@
 #include "ecs/Ecs.hpp"
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <numeric>
 #include <thread>
@@ -27,6 +28,19 @@ int main() {
             if (used[t]++ == 0) ++threadsSeen;
         });
         CHECK(threadsSeen >= 3);
+        // profiler zones from worker threads: one frame's totals, then reset by the frame mark
+        js.parallelFor(40, 1, [&](uint32_t b, uint32_t e, uint32_t) {
+            for (uint32_t i = b; i < e; ++i) {
+                FOUNDRY_ZONE("test.zone");
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+        FOUNDRY_FRAME_MARK();
+        const prof::Site* site = nullptr;
+        prof::forEach([&](const prof::Site& st) { if (!std::strcmp(st.name, "test.zone")) site = &st; });
+        CHECK(site && site->lastCalls() == 40 && site->lastMs() >= 35.0);
+        FOUNDRY_FRAME_MARK();
+        CHECK(site && site->lastCalls() == 0 && site->lastMs() == 0.0);
         // fire-and-forget + nested jobs + waitAll
         std::atomic<int> count{0};
         for (int i = 0; i < 50; ++i)

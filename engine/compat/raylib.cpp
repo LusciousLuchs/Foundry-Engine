@@ -9,6 +9,7 @@
 #include "compat/raylib.hpp"
 #include "compat/internal.hpp"
 #include "render/Renderer.hpp"
+#include "core/Profile.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -163,6 +164,7 @@ void EndDrawing() {
         s.rend.endFrame();
         s.inFrame = false;
     }
+    FOUNDRY_FRAME_MARK();
     if (s.targetFps > 0) {   // SetTargetFPS: sleep most of the remainder, spin the last millisecond
         const auto target = s.lastFrame + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0 / s.targetFps));
         for (;;) {

@@ -14,6 +14,7 @@
 //
 // Everything is plain EnTT, so games add their own components and views freely.
 #include "core/LargeWorld.hpp"
+#include "core/Profile.hpp"
 #include "physics/JoltWorld.hpp"
 #include <entt/entt.hpp>
 #include <cstdint>
@@ -93,6 +94,7 @@ inline Entity entityOf(const Registry& reg, const physics::JoltWorld& world, phy
 // Copies poses of awake dynamic/kinematic bodies into their Transforms. Returns how many changed. Only the bodies
 // Jolt reports as active are visited, so a world of 100k sleeping or static bodies costs nothing here.
 inline size_t syncFromPhysics(Registry& reg, const physics::JoltWorld& world) {
+    FOUNDRY_ZONE("ecs.syncFromPhysics");
     thread_local std::vector<physics::BodyId> active;
     world.activeBodies(active);
     size_t n = 0;
@@ -158,6 +160,7 @@ inline void gatherInto(View view, DV3 origin, std::vector<InstanceBatch>& batche
 
 // Groups visible Renderables by mesh. `batches` is reused between frames (cleared, capacity kept).
 inline void gatherInstances(Registry& reg, DV3 origin, std::vector<InstanceBatch>& batches) {
+    FOUNDRY_ZONE("ecs.gather");
     detail::gatherInto<Renderable>(reg.view<Transform, Renderable>(), origin, batches);
 }
 // The StaticRenderables, same layout.

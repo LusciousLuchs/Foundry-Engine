@@ -1,4 +1,5 @@
 #include "physics/JoltWorld.hpp"
+#include "core/Profile.hpp"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
@@ -569,6 +570,7 @@ size_t JoltWorld::constraintCount() const { return m_->liveConstraints; }
 
 // ---------------------------------------------------------------- simulation
 void JoltWorld::step(float dt, int collisionSteps) {
+    FOUNDRY_ZONE("physics.step");
     m_->system.Update(dt, std::max(1, collisionSteps), m_->temp.get(), m_->jobs.get());
     std::lock_guard<std::mutex> lock(m_->mu);
     events_.swap(m_->pending);
