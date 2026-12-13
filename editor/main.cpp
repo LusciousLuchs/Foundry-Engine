@@ -9,6 +9,7 @@
 #include "scene/Collision.hpp"
 #include "scene/Scene.hpp"
 #include "scene/ScenePhysics.hpp"
+#include "module/ModuleHost.hpp"
 #include "scene/SceneRender.hpp"
 #include <algorithm>
 #include <cmath>
@@ -81,6 +82,9 @@ struct Editor {
     uint64_t solidsRev = ~0ull;
     std::set<std::string> inTriggers;
     ScenePhysics sim;
+    foundry::module::ModuleHost mods;
+    std::string exeDir;
+    double nextModuleCheck = 0;
     std::vector<Entity> playBackup;   // entity state before play: restored on exit
     int proxy = -1;
     Vector3 lastProxy{};
@@ -250,6 +254,15 @@ int main(int argc, char** argv) {
     SetExitKey(KEY_NULL);   // Esc leaves the console / play mode; close with the window button
     SceneRenderer sr;
     int frame = 0;
+    { std::string a0 = argv[0]; size_t sl = a0.find_last_of("/\\"); ed.exeDir = sl == std::string::npos ? "" : a0.substr(0, sl + 1); }
+    ed.mods.ctx.scene = &ed.scene;
+    ed.mods.ctx.log = [&](const std::string& m) { ed.say(m); };
+    {   // modules live in <exe dir>/modules and <scene dir>/modules
+        int n = ed.mods.loadDirectory(ed.exeDir + "modules");
+        std::string sd = ed.path.find_last_of("/\\") == std::string::npos ? "" : ed.path.substr(0, ed.path.find_last_of("/\\") + 1);
+        if (sd != ed.exeDir) n += ed.mods.loadDirectory(sd + "modules");
+        if (n) ed.say(std::to_string(n) + " module(s) loaded");
+    }
 
     auto enterPlay = [&]() {
         ed.refreshSolids();
@@ -257,14 +270,18 @@ int main(int argc, char** argv) {
         if (const Entity* sp = findSpawn(ed.scene)) { ed.walker.pos = sp->pos; ed.pYaw = sp->rot.y * DEG2RAD; ed.pPitch = 0; }
         else { Vector3 t = ed.orbit.target; ed.walker.pos = {t.x, t.y + 2.0f, t.z}; ed.pYaw = -ed.orbit.yaw - PI / 2; ed.pPitch = 0; }
         ed.playBackup = ed.scene.entities;
+        ed.solidsRev = ~0ull; ed.refreshSolids();
         ed.sim.build(ed.scene);
+        ed.mods.ctx.physics = &ed.sim; ed.mods.restart();
+        ed.mods.ctx.playerPos[0] = ed.walker.pos.x; ed.mods.ctx.playerPos[1] = ed.walker.pos.y; ed.mods.ctx.playerPos[2] = ed.walker.pos.z; ed.mods.ctx.playerMoved = false;
+        ed.mods.event("play_start", "", "");
         ed.proxy = ed.sim.addProxyBox({ed.walker.pos.x, ed.walker.pos.y + 0.9f, ed.walker.pos.z}, {ed.walker.radius, ed.walker.height * 0.5f, ed.walker.radius});
         ed.lastProxy = {ed.walker.pos.x, ed.walker.pos.y + 0.9f, ed.walker.pos.z};
         ed.play = true; ed.inTriggers.clear(); ed.consoleFocus = false;
         DisableCursor();
         ed.say(findSpawn(ed.scene) ? "play: started at the spawn point" : "play: no spawn entity, starting at the view target");
     };
-    auto leavePlay = [&]() { ed.play = false; ed.scene.entities = ed.playBackup; ed.sim.world.clear(); EnableCursor(); ed.say("play: stopped"); };
+    auto leavePlay = [&]() { ed.mods.event("play_stop", "", ""); ed.play = false; ed.scene.entities = ed.playBackup; ed.solidsRev = ~0ull; ed.sim.world.clear(); ed.mods.ctx.physics = nullptr; EnableCursor(); ed.say("play: stopped"); };
     if (startPlay) enterPlay();
     if (startPlay && renderMode) { for (int i = 0; i < 180; ++i) ed.sim.update(1.0f / 60.0f); ed.sim.writeBack(ed.scene); }   // let props settle for the screenshot
 
@@ -292,6 +309,12 @@ int main(int argc, char** argv) {
             for (size_t i = 1; i < tk.size(); ++i) { if (ed.scene.find(tk[i])) ed.toggle(tk[i]); else ed.say("no entity named '" + tk[i] + "'", false); }
             return true;
         }
+        if (tk[0] == "modules") {
+            ed.say(std::to_string(ed.mods.moduleCount()) + " module(s) (drop .dll files into a modules/ folder next to the editor or the scene)");
+            for (auto& n : ed.mods.moduleNames()) ed.say("  " + n);
+            for (auto& h : ed.mods.commandHelp()) ed.say("  cmd " + h);
+            return true;
+        }
         if (tk[0] == "assets") {
             std::string dir = tk.size() > 1 ? ed.scene.resolvePath(tk[1]) : ed.scene.resolvePath(".");
             auto files = listAssets(dir);
@@ -313,6 +336,7 @@ int main(int argc, char** argv) {
 
         if (!renderMode) {
             ed.reloadIfChanged();
+            if (GetTime() > ed.nextModuleCheck) { ed.nextModuleCheck = GetTime() + 0.5; for (auto& n : ed.mods.reloadChanged()) ed.say("module reloaded: " + n); }
             int ch;
             while ((ch = GetCharPressed()) != 0) {
                 if (ed.consoleFocus) ed.input += char(ch);
@@ -339,9 +363,17 @@ int main(int argc, char** argv) {
                         Vector3 c{ed.walker.pos.x, ed.walker.pos.y + ed.walker.height * 0.5f, ed.walker.pos.z};
                         if (dt > 0) { ed.sim.world.setTransform(ed.proxy, {c.x, c.y, c.z}, {}); if (auto* pb = ed.sim.world.get(ed.proxy)) pb->velocity = {(c.x - ed.lastProxy.x) / dt, (c.y - ed.lastProxy.y) / dt, (c.z - ed.lastProxy.z) / dt}; }
                         ed.lastProxy = c;
+                        ed.mods.ctx.playerPos[0] = ed.walker.pos.x; ed.mods.ctx.playerPos[1] = ed.walker.pos.y; ed.mods.ctx.playerPos[2] = ed.walker.pos.z;
+                        ed.mods.update(dt);
+                        if (ed.mods.ctx.playerMoved) { ed.walker.pos = {ed.mods.ctx.playerPos[0], ed.mods.ctx.playerPos[1], ed.mods.ctx.playerPos[2]}; ed.walker.vel = {0, 0, 0}; ed.mods.ctx.playerMoved = false; }
                         for (const PhysicsEvent& pe : ed.sim.update(dt)) {
                             const Entity *ea = ed.scene.find(pe.a), *eb = ed.scene.find(pe.b);
-                            if ((ea && ea->kind == Kind::Trigger) || (eb && eb->kind == Kind::Trigger)) ed.say(std::string("physics: ") + (ea && ea->kind == Kind::Trigger ? pe.b + (pe.begin ? " entered " : " left ") + pe.a : pe.a + (pe.begin ? " entered " : " left ") + pe.b));
+                            const bool aTrig = ea && ea->kind == Kind::Trigger, bTrig = eb && eb->kind == Kind::Trigger;
+                            if (aTrig || bTrig) {   // always (trigger, other)
+                                const std::string& trig = aTrig ? pe.a : pe.b; const std::string& who = aTrig ? pe.b : pe.a;
+                                ed.mods.event(pe.begin ? "trigger_enter" : "trigger_exit", trig.c_str(), who.c_str());
+                                ed.say("physics: " + who + (pe.begin ? " entered " : " left ") + trig);
+                            } else if (pe.begin) ed.mods.event("collision", pe.a.c_str(), pe.b.c_str());
                         }
                         ed.sim.writeBack(ed.scene);
                     }
@@ -352,8 +384,9 @@ int main(int argc, char** argv) {
                         std::string info = "trigger enter: " + n;
                         if (te) for (auto& kv : te->props) info += "  " + kv.first + "=" + kv.second;
                         ed.say(info);
+                        ed.mods.event("trigger_enter", n.c_str(), "player");
                     }
-                    for (const std::string& n : ed.inTriggers) if (!now.count(n)) ed.say("trigger exit: " + n);
+                    for (const std::string& n : ed.inTriggers) if (!now.count(n)) { ed.say("trigger exit: " + n); ed.mods.event("trigger_exit", n.c_str(), "player"); }
                     ed.inTriggers = now;
                 }
             } else {
@@ -363,7 +396,10 @@ int main(int argc, char** argv) {
                     if (IsKeyPressed(KEY_ENTER)) {
                         if (!ed.input.empty()) {
                             ed.say("> " + ed.input);
-                            if (!editorCommand(ed.input)) {
+                            std::string modOut;
+                            if (editorCommand(ed.input)) {}
+                            else if (ed.mods.runCommand(ed.input, modOut)) { if (!modOut.empty()) ed.say(modOut); if (!ed.play) ed.saveNow(); }
+                            else {
                                 Result r = ed.run(ed.input);
                                 if (r.ok && r.message.rfind("added ", 0) == 0) { std::string n = r.message.substr(r.message.rfind(' ') + 1); if (ed.scene.find(n)) ed.selectOnly(n); }
                             }
