@@ -13,26 +13,57 @@ Lightweight, fast, good lighting, Vulkan only.
     platform/   Win32 window, input, monitors, clipboard
     rhi/vulkan/ Vulkan 1.3 context: instance, device, swapchain, MSAA, frame sync, buffers/images
     render/     Renderer: ordered command list, pipeline cache, shaders, textures, render targets, GPU meshes,
-                sun shadow map, lights
-    compat/     raylib-compatible API (math, window, input, 3D/2D drawing, shaders, textures, fonts, audio)
+                instancing, PBR lighting, sky/fog/water, cascaded shadows, clustered point lights
+    core/       jobs (enkiTS), large-world render origin, profiling zones (built-in + optional Tracy)
+    ecs/        EnTT registry + Transform/Body/Renderable/StaticRenderable, physics sync, instance gathering
+    physics/    Jolt backend (double precision; shapes, compounds, constraints, characters, vehicles, buoyancy, aero)
+                and the small built-in solver used by the scene editor
+    voxel/      palette-compressed sections, greedy mesher, job-streamed voxel world
+    net/        UDP host (reliable/unreliable, fragmentation), command channel, interest grid, body replication
+    audio/      3D spatialisation maths (header-only)
+    compat/     raylib-compatible API (math, window, input, 3D/2D drawing, shaders, textures, fonts, audio, models
+                and animation, 3D sound) plus Foundry extensions (lighting, materials, sky, fog)
     game2d/     2D game kit: sprite sheets, animation, TileMap + collision, camera follow, Map2D levels (.fmap), Mover2D (header-only)
     ui/         Dear ImGui backend (rlImGui-compatible entry points)
     scene/      text scene format, command interpreter, OBJ import, scene renderer
     editor/     live scene editor; tools/fscene.cpp is its command-line twin
 
 ## Rendering
-- Vulkan 1.3: dynamic rendering, synchronization2, push constants, dynamic uniform buffers; no render passes or framebuffers.
-- GLSL -> SPIR-V at build time (`tools/compile_shaders.sh`, `tools/shaders.py`).
-- Forward lighting: sun + hemisphere ambient + 8 point lights, Blinn-Phong, ACES tone mapping, sRGB output, sun shadow map with PCF.
+- Vulkan 1.3: dynamic rendering, synchronization2, push constants, dynamic uniform buffers, storage buffers; no render
+  passes or framebuffers.
+- GLSL -> SPIR-V ahead of time (`tools/compile_shaders.sh` regenerates the committed `engine/rhi/vulkan/shaders/*.spv.h`;
+  `tools/shaders.py` ports raylib GLSL 330 shaders).
+- Forward lighting, one shader for immediate triangles and instanced meshes (`engine/shaders/lit.frag`, `frame.glsl`):
+  - GGX / Smith / Schlick PBR. Roughness, metallic and emissive per draw (compat `Material` fields, `SetDrawMaterial`)
+    or per instance (4 bytes beside the colour; `ecs::Renderable::material`, `ecs::pbr()`). Draws without a material
+    use `SetDefaultMaterialPBR` (roughness 0.6, dielectric).
+  - Sun + hemisphere ambient + a sky reflection term, ACES tone mapping, sRGB output.
+  - Sun shadows: a fixed sphere (`SetShadowBounds`, 2048² map) by default, or 2-4 cascades fitted to the camera
+    (`SetShadowCascades(4, 150)`; practical split scheme, bounding spheres, texel snapping, 4096² atlas), 3x3 PCF,
+    normal-offset bias. Opaque lit geometry and instances cast; water does not.
+  - Point lights: up to 1024 per frame in a storage buffer. With more than 16, the CPU bins them into a 16x9x24
+    froxel grid (exponential depth slices) for the main camera and each pixel loops only over its cluster.
+  - Procedural sky (`SetSky`) drawn as a fullscreen pass behind the window pass, with a sun disc and glow.
+  - Exponential distance fog with optional height falloff, blending to the sky colour along the view ray (`SetFog`).
+  - Water material (`SetMaterialWater` / `SetDrawMaterial(..., true)`): analytic wave normals, Fresnel sky reflection,
+    alpha rising toward grazing angles.
+- Instancing: `Renderer::drawMeshInstanced` (72 bytes per instance, up to ~230k per frame); `DrawMeshInstanced*` in compat.
 - 4x MSAA on the window pass; render targets are single-sampled.
+- Not yet: point/spot-light shadows, normal maps, image-based lighting, GPU culling, bindless textures.
 
 ## Physics
-Rigid bodies, sphere/box/capsule/convex/mesh colliders, fixed timestep, sleeping.
-Jolt behind `physics::World` so it can be replaced.
+`physics::JoltWorld` (Jolt 5.2, double precision) is the game backend: see [EXTENDING.md](EXTENDING.md). The scene editor's
+play mode still uses the small built-in solver (`physics::World`).
 
 ## Performance
-Archetype ECS, work-stealing jobs, multithreaded command recording,
-GPU-driven indirect draws, frame arenas, bindless textures. Profile with Tracy.
+enkiTS job system (`core/Jobs.hpp`), EnTT ECS, instanced drawing, camera-relative rendering for large worlds.
+Profile with `FOUNDRY_ZONE("name")` / `FOUNDRY_FRAME_MARK()` (`core/Profile.hpp`): zones are always timed by a cheap
+built-in aggregator (`prof::forEach` for an on-screen overlay), and configuring with `-DFOUNDRY_TRACY_DIR=<tracy>` also
+streams them to the Tracy profiler.
+
+Milestone M0 of Polybrick (100k static bricks + 200 moving bodies): `m0_bench` measures the CPU side: 0.40 ms per frame
+average, 0.60 ms p95 (physics 0.38, ECS sync 0.02, gather 0.01) with bricks merged into per-chunk compounds; the 100k
+static instances are gathered once in 8.8 ms. GPU time still has to be measured on real hardware.
 
 ## raylib porting strategy
 1. `compat/` mirrors raylib's function names and types so most game code compiles unchanged.
@@ -40,8 +71,9 @@ GPU-driven indirect draws, frame arenas, bindless textures. Profile with Tracy.
 3. Replace compat calls with native ECS/renderer APIs where it pays off (lighting, physics).
 
 ## Roadmap
-Next: real-GPU testing and profiling; cascaded and point-light shadows; PBR materials; the remaining raylib gaps listed below
-(mostly window niceties); physics (Gunsmith3D has its own simulation, so the engine only needs collision queries).
+Next: real-GPU testing and profiling (everything so far was verified on a software Vulkan driver under Wine); GPU culling
+and indirect draws for very large instance counts; point-light shadows; normal maps and IBL; editor integration of the
+Jolt/ECS runtime; the remaining raylib gaps listed below (mostly window niceties).
 
 ## Gunsmith3D coverage (measured)
 Compile probe against the game's own sources (`-fsyntax-only`, raylib replaced by the compat layer through shim headers): the
