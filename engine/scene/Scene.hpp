@@ -35,6 +35,8 @@ struct Entity {
     std::string texture;                     // brushes: image path (relative to the scene file); empty = flat colour
     float tileU = 1, tileV = 1;              // world units per texture repeat
     bool solid = true;                       // blocks the player in play mode (defaults per kind)
+    std::string body;                        // physics: "" (static collider if solid), "static", "dynamic", "kinematic"
+    float mass = 1.0f, bounce = 0.1f, friction = 0.6f;
     std::map<std::string, std::string> props; // free-form game data: prop.<name>=<value>
     float range = 8.0f, intensity = 10.0f;   // lights only
     bool visible = true;

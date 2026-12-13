@@ -46,3 +46,10 @@ spawn start pos=-10,0,10 rot=0,40,0 prop.team=blue
 trigger doorway pos=6,1.3,-1 scale=3.6,2.6,1.6 prop.event=enter_hall
 trigger platformTop pos=9,2.2,-8.5 scale=2,1.4,3.4 prop.event=reach_platform prop.reward=50
 marker crateNote pos=-5,2.4,4.6 prop.text=ammo_cache
+
+# physics props: a crate pyramid and some balls to knock around (body=dynamic)
+cube pc1 pos=-3,0.5,-6 scale=1,1,1 texture=../assets/textures/wood.png tile=1 body=dynamic mass=2
+cube pc2 pos=-1.9,0.5,-6 scale=1,1,1 texture=../assets/textures/wood.png tile=1 body=dynamic mass=2
+cube pc3 pos=-2.45,1.5,-6 scale=1,1,1 texture=../assets/textures/wood.png tile=1 body=dynamic mass=2
+sphere ball1 pos=2,3,-5 scale=0.8,0.8,0.8 color=220,60,60 body=dynamic bounce=0.7
+sphere ball2 pos=2.4,5,-5 scale=0.8,0.8,0.8 color=60,120,220 body=dynamic bounce=0.7

@@ -8,6 +8,7 @@
 #include "compat/raylib.hpp"
 #include "scene/Collision.hpp"
 #include "scene/Scene.hpp"
+#include "scene/ScenePhysics.hpp"
 #include "scene/SceneRender.hpp"
 #include <algorithm>
 #include <cmath>
@@ -79,6 +80,10 @@ struct Editor {
     std::vector<AABB> solids;
     uint64_t solidsRev = ~0ull;
     std::set<std::string> inTriggers;
+    ScenePhysics sim;
+    std::vector<Entity> playBackup;   // entity state before play: restored on exit
+    int proxy = -1;
+    Vector3 lastProxy{};
 
     void say(const std::string& t, bool ok = true) {
         log.push_back({t, ok, GetTime()});
@@ -251,12 +256,17 @@ int main(int argc, char** argv) {
         ed.walker = Walker{};
         if (const Entity* sp = findSpawn(ed.scene)) { ed.walker.pos = sp->pos; ed.pYaw = sp->rot.y * DEG2RAD; ed.pPitch = 0; }
         else { Vector3 t = ed.orbit.target; ed.walker.pos = {t.x, t.y + 2.0f, t.z}; ed.pYaw = -ed.orbit.yaw - PI / 2; ed.pPitch = 0; }
+        ed.playBackup = ed.scene.entities;
+        ed.sim.build(ed.scene);
+        ed.proxy = ed.sim.addProxyBox({ed.walker.pos.x, ed.walker.pos.y + 0.9f, ed.walker.pos.z}, {ed.walker.radius, ed.walker.height * 0.5f, ed.walker.radius});
+        ed.lastProxy = {ed.walker.pos.x, ed.walker.pos.y + 0.9f, ed.walker.pos.z};
         ed.play = true; ed.inTriggers.clear(); ed.consoleFocus = false;
         DisableCursor();
         ed.say(findSpawn(ed.scene) ? "play: started at the spawn point" : "play: no spawn entity, starting at the view target");
     };
-    auto leavePlay = [&]() { ed.play = false; EnableCursor(); ed.say("play: stopped"); };
+    auto leavePlay = [&]() { ed.play = false; ed.scene.entities = ed.playBackup; ed.sim.world.clear(); EnableCursor(); ed.say("play: stopped"); };
     if (startPlay) enterPlay();
+    if (startPlay && renderMode) { for (int i = 0; i < 180; ++i) ed.sim.update(1.0f / 60.0f); ed.sim.writeBack(ed.scene); }   // let props settle for the screenshot
 
     // Editor-only console commands; returns true when handled.
     auto editorCommand = [&](const std::string& line) -> bool {
@@ -325,6 +335,16 @@ int main(int argc, char** argv) {
                     ed.refreshSolids();
                     stepWalker(ed.walker, ed.solids, wish, IsKeyPressed(KEY_SPACE), dt);
                     if (ed.walker.pos.y < -60) { if (const Entity* sp = findSpawn(ed.scene)) ed.walker.pos = sp->pos; else ed.walker.pos = {0, 3, 0}; ed.walker.vel = {0, 0, 0}; ed.say("fell out of the world: back to the start"); }
+                    {   // rigid bodies: the player is a kinematic box that pushes them
+                        Vector3 c{ed.walker.pos.x, ed.walker.pos.y + ed.walker.height * 0.5f, ed.walker.pos.z};
+                        if (dt > 0) { ed.sim.world.setTransform(ed.proxy, {c.x, c.y, c.z}, {}); if (auto* pb = ed.sim.world.get(ed.proxy)) pb->velocity = {(c.x - ed.lastProxy.x) / dt, (c.y - ed.lastProxy.y) / dt, (c.z - ed.lastProxy.z) / dt}; }
+                        ed.lastProxy = c;
+                        for (const PhysicsEvent& pe : ed.sim.update(dt)) {
+                            const Entity *ea = ed.scene.find(pe.a), *eb = ed.scene.find(pe.b);
+                            if ((ea && ea->kind == Kind::Trigger) || (eb && eb->kind == Kind::Trigger)) ed.say(std::string("physics: ") + (ea && ea->kind == Kind::Trigger ? pe.b + (pe.begin ? " entered " : " left ") + pe.a : pe.a + (pe.begin ? " entered " : " left ") + pe.b));
+                        }
+                        ed.sim.writeBack(ed.scene);
+                    }
                     std::set<std::string> now;
                     for (int ti : triggersAt(ed.scene, {ed.walker.pos.x, ed.walker.pos.y + 0.9f, ed.walker.pos.z})) now.insert(ed.scene.entities[size_t(ti)].name);
                     for (const std::string& n : now) if (!ed.inTriggers.count(n)) {

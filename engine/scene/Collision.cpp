@@ -29,7 +29,7 @@ std::vector<AABB> solidBoxes(const Scene& scene) {
     std::vector<AABB> v;
     for (const Entity& e : scene.entities) {
         AABB b;
-        if (e.visible && e.solid && entityBounds(scene, e, b)) v.push_back(b);
+        if (e.visible && e.solid && e.body != "dynamic" && e.body != "kinematic" && entityBounds(scene, e, b)) v.push_back(b);
     }
     return v;
 }

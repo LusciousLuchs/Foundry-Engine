@@ -1,5 +1,6 @@
 #include "scene/Scene.hpp"
 #include "scene/Collision.hpp"
+#include "scene/ScenePhysics.hpp"
 #include <cmath>
 #include <cstdio>
 
@@ -8,6 +9,7 @@ using foundry::compat::Vector3;
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+static bool near(float a, float b, float e = 0.05f) { return std::fabs(a - b) < e; }
 
 int main() {
     Scene s;
@@ -157,6 +159,30 @@ int main() {
         CHECK(triggersAt(m, {-3 + 0.9f, 1, -3 + 0.9f}).empty());                                              // ...but the same distance diagonally is outside the edge
         m.exec("spawn start pos=2,0,3");
         CHECK(findSpawn(m) && findSpawn(m)->name == "start");
+    }
+    {   // physics keys and scene simulation
+        Scene s;
+        CHECK(s.exec("plane ground pos=0,0,0 scale=20,1,20").ok);
+        CHECK(s.exec("cube crate pos=0,3,0 scale=1,1,1 body=dynamic mass=2 bounce=0.2 friction=0.8").ok);
+        CHECK(s.exec("sphere ball pos=3,4,0 scale=1,1,1 body=dynamic").ok);
+        CHECK(s.exec("trigger zone pos=0,0.5,0 scale=3,2,3").ok);
+        CHECK(!s.exec("plane p2 body=dynamic").ok && !s.exec("cube c3 body=wobbly").ok && !s.exec("set crate mass=-1").ok && !s.exec("light l body=dynamic").ok);
+        CHECK(s.serialize().find("body=dynamic mass=2 bounce=0.2 friction=0.8") != std::string::npos);
+        ScenePhysics sim; sim.build(s);
+        int enters = 0, exits = 0;
+        for (int i = 0; i < 240; ++i) for (const PhysicsEvent& e : sim.update(1.0f / 60.0f)) if (e.a == "zone" || e.b == "zone") (e.begin ? enters : exits)++;
+        sim.writeBack(s);
+        CHECK(near(s.find("crate")->pos.y, 0.5f) && near(s.find("ball")->pos.y, 0.5f) && near(s.find("ground")->pos.y, 0));
+        CHECK(enters >= 1);   // the crate fell through the trigger zone and stopped inside it
+        CHECK(s.find("zone")->pos.y == 0.5f);                         // static things are not written back
+        // dropping a rotated crate: written-back Euler angles produce the same orientation as the body
+        Scene t2; t2.exec("plane g pos=0,0,0 scale=20,1,20"); t2.exec("cube b pos=0,0.9,0 rot=20,30,40 body=dynamic");
+        ScenePhysics s2; s2.build(t2); s2.update(0.05f); s2.writeBack(t2);
+        Vector3 viaMatrix = Vector3Transform({1, 0, 0}, Scene::modelMatrix(*t2.find("b")));
+        foundry::physics::V3 viaBody = s2.world.get(s2.bodyOf(1))->rotation.rotate({1, 0, 0}) + foundry::physics::V3{t2.find("b")->pos.x, t2.find("b")->pos.y, t2.find("b")->pos.z};
+        CHECK(near(viaMatrix.x, viaBody.x) && near(viaMatrix.y, viaBody.y) && near(viaMatrix.z, viaBody.z));
+        int hitE = -1; float tt = 0; ScenePhysics s3; Scene t3; t3.exec("cube wall pos=0,0,5"); s3.build(t3);
+        CHECK(s3.raycast({0, 0, 0}, {0, 0, 1}, 50, hitE, tt) && hitE == 0 && near(tt, 4.5f));
     }
     std::printf(failures ? "%d failure(s)\n" : "scene tests passed\n", failures);
     return failures;

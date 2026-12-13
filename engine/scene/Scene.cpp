@@ -124,6 +124,15 @@ static bool applyEntityKV(Entity& e, const std::string& key, const std::string& 
         if (!parseFloats(val, 2, f) || f[0] <= 0 || f[1] <= 0) return bad("world units per repeat: n or u,v (> 0)");
         e.tileU = f[0]; e.tileV = f[1];
     }
+    else if (key == "body") {
+        if (val != "" && val != "static" && val != "dynamic" && val != "kinematic") return bad("static, dynamic, kinematic (or empty)");
+        if (!isBrush(e.kind)) { error = "'body' only applies to brushes"; return false; }
+        if ((e.kind == Kind::Plane || e.kind == Kind::Mesh) && (val == "dynamic" || val == "kinematic")) return bad("planes and meshes can only be static");
+        e.body = val;
+    }
+    else if (key == "mass") { float f; if (!parseFloat(val, f) || f <= 0) return bad("kilograms (> 0)"); e.mass = f; }
+    else if (key == "bounce") { float f; if (!parseFloat(val, f) || f < 0 || f > 1) return bad("0..1"); e.bounce = f; }
+    else if (key == "friction") { float f; if (!parseFloat(val, f) || f < 0) return bad("0 or more"); e.friction = f; }
     else if (key == "solid") { float f; if (!parseFloat(val, f)) return bad("0 or 1"); e.solid = f != 0; }
     else if (key.rfind("prop.", 0) == 0) {
         std::string name = key.substr(5);
@@ -131,7 +140,7 @@ static bool applyEntityKV(Entity& e, const std::string& key, const std::string& 
         if (val.empty()) e.props.erase(name); else e.props[name] = val;   // an empty value removes the property
     }
     else if (key == "visible") { float f; if (!parseFloat(val, f)) return bad("0 or 1"); e.visible = f != 0; }
-    else { error = "unknown key '" + key + "' (valid: pos rot scale color visible solid prop.<name>" + std::string(e.kind == Kind::Light ? " range intensity" : "") + std::string(e.kind == Kind::Mesh ? " file" : "") + std::string(isBrush(e.kind) ? " texture tile" : "") + ")"; return false; }
+    else { error = "unknown key '" + key + "' (valid: pos rot scale color visible solid body mass bounce friction prop.<name>" + std::string(e.kind == Kind::Light ? " range intensity" : "") + std::string(e.kind == Kind::Mesh ? " file" : "") + std::string(isBrush(e.kind) ? " texture tile" : "") + ")"; return false; }
     return true;
 }
 
@@ -335,6 +344,10 @@ std::string Scene::serialize() const {
         if (e.kind == Kind::Light) s += " range=" + f2s(e.range) + " intensity=" + f2s(e.intensity);
         if (!e.texture.empty()) s += " texture=" + e.texture + (e.tileU != 1 || e.tileV != 1 ? " tile=" + f2s(e.tileU) + "," + f2s(e.tileV) : "");
         if (e.solid != isBrush(e.kind)) s += std::string(" solid=") + (e.solid ? "1" : "0");
+        if (!e.body.empty()) s += " body=" + e.body;
+        if (e.mass != 1.0f) s += " mass=" + f2s(e.mass);
+        if (e.bounce != 0.1f) s += " bounce=" + f2s(e.bounce);
+        if (e.friction != 0.6f) s += " friction=" + f2s(e.friction);
         for (const auto& kv : e.props) s += " prop." + kv.first + "=" + kv.second;
         if (!e.visible) s += " visible=0";
         s += "\n";
@@ -473,7 +486,7 @@ const char* Scene::helpText() {
 "  add <kind> [name] [key=val ...]   kinds: cube sphere cylinder cone plane light mesh spawn trigger marker\n"
 "                                     (mesh needs file=model.obj; texture=img.png tile=2 on brushes; prop.<name>=<value> on anything)\n"
 "  <kind> [name] [key=val ...]       shorthand for add\n"
-"  set <name> key=val ...            keys: pos rot scale color visible solid name texture tile prop.<n>=<v>; lights: range intensity\n"
+"  set <name> key=val ...            keys: pos rot scale color visible solid body(static|dynamic|kinematic) mass bounce friction name texture tile prop.<n>=<v>; lights: range intensity\n"
 "  move <name> x,y,z                 add to position\n"
 "  rotate <name> x,y,z               add degrees to rotation\n"
 "  scale <name> n | x,y,z            multiply scale\n"
