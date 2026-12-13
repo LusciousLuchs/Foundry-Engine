@@ -29,10 +29,14 @@ target_link_libraries(fscene PRIVATE foundry_scene)
 
 # Empire at War data layer (MEG, XML, DAT, ALO, DDS, game objects): pure C++, builds natively and for Windows.
 add_library(foundry_eaw STATIC engine/eaw/Common.cpp engine/eaw/Meg.cpp engine/eaw/Xml.cpp engine/eaw/FileSystem.cpp
-            engine/eaw/TextDb.cpp engine/eaw/Dds.cpp engine/eaw/Alo.cpp engine/eaw/GameObjects.cpp)
+            engine/eaw/TextDb.cpp engine/eaw/Dds.cpp engine/eaw/Alo.cpp engine/eaw/GameObjects.cpp
+            engine/eaw/SteamInstall.cpp)
 target_link_libraries(foundry_eaw PUBLIC foundry_core)
 find_package(Threads REQUIRED)
 target_link_libraries(foundry_eaw PUBLIC Threads::Threads)
+if(WIN32)
+  target_link_libraries(foundry_eaw PUBLIC advapi32)   # registry lookup of the Steam folder
+endif()
 add_executable(eawinspect tools/eawinspect.cpp)
 target_link_libraries(eawinspect PRIVATE foundry_eaw)
 add_executable(eaw_fixture tools/eaw_fixture.cpp)
@@ -129,12 +133,21 @@ if(FOUNDRY_BUILD_TESTS)
   add_executable(eaw_tests tests/eaw_tests.cpp)
   target_link_libraries(eaw_tests PRIVATE foundry_eaw)
   add_test(NAME eaw_tests COMMAND eaw_tests ${CMAKE_BINARY_DIR}/eaw_test_tmp)
-  # End to end through the CLI: synthesise a data tree, then mount + parse all of it.
-  add_test(NAME eaw_fixture COMMAND eaw_fixture ${CMAKE_BINARY_DIR}/eaw_fixture_data)
-  add_test(NAME eawinspect_verify COMMAND eawinspect --root ${CMAKE_BINARY_DIR}/eaw_fixture_data verify)
-  add_test(NAME eawinspect_object COMMAND eawinspect --root ${CMAKE_BINARY_DIR}/eaw_fixture_data object Fixture_Frigate_Veteran)
-  set_tests_properties(eawinspect_verify eawinspect_object PROPERTIES DEPENDS eaw_fixture)
+  # End to end through the CLI: write a stand-in Steam library, then verify, mount and parse all of it.
+  set(EAW_LIB ${CMAKE_BINARY_DIR}/eaw_fixture_steam)
+  add_test(NAME eaw_fixture COMMAND eaw_fixture ${EAW_LIB})
+  add_test(NAME eawinspect_steam COMMAND eawinspect --steam ${EAW_LIB} steam)
+  add_test(NAME eawinspect_verify COMMAND eawinspect --steam ${EAW_LIB} verify)
+  add_test(NAME eawinspect_object COMMAND eawinspect --steam ${EAW_LIB} object Fixture_Frigate_Veteran)
+  add_test(NAME eawinspect_foc COMMAND eawinspect --steam ${EAW_LIB} object Fixture_FoC_Gunship)
+  add_test(NAME eawinspect_workshop COMMAND eawinspect --steam ${EAW_LIB} --workshop 1000000001 object Mod_Heavy_Frigate)
+  add_test(NAME eawinspect_requires_steam COMMAND eawinspect --steam ${CMAKE_BINARY_DIR}/no_such_steam objects)
+  set_tests_properties(eawinspect_steam eawinspect_verify eawinspect_object eawinspect_foc eawinspect_workshop PROPERTIES DEPENDS eaw_fixture)
+  set_tests_properties(eawinspect_steam PROPERTIES PASS_REGULAR_EXPRESSION "verified: yes")
   set_tests_properties(eawinspect_object PROPERTIES PASS_REGULAR_EXPRESSION "variant of Fixture_Frigate.*Space_Model_Name +Fixture_Frigate.alo.*Tactical_Health +1800")
+  set_tests_properties(eawinspect_foc PROPERTIES PASS_REGULAR_EXPRESSION "Fixture_FoC_Units.xml.*Tactical_Health +900")
+  set_tests_properties(eawinspect_workshop PROPERTIES PASS_REGULAR_EXPRESSION "Tactical_Health +5000")
+  set_tests_properties(eawinspect_requires_steam PROPERTIES WILL_FAIL TRUE)
 
   # Optional: verify compat math against the real raymath.h of the game being ported.
   if(FOUNDRY_RAYLIB_DIR)

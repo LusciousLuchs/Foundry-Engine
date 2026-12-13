@@ -1,10 +1,13 @@
-// eaw_fixture <dir>: writes a tiny synthetic Empire-at-War-style data tree for testing the tools and the viewer
-// without the game. Nothing in it comes from the game; the ship is a few boxes.
+// eaw_fixture <dir> [--bulk N]: writes a stand-in Steam library laid out like a real Empire at War install, for testing
+// the Steam verification, the tools and the viewer without the game. Nothing in it comes from the game; the ship is a
+// few boxes. Point the tools at it with --steam <dir>.
 //
-//   <dir>/Data/MegaFiles.xml                    lists Data\Fixture.meg
-//   <dir>/Data/Fixture.meg                      XML + model + string table
-//   <dir>/Data/Art/Textures/Fixture_Hull.dds    loose, A8R8G8B8 (alpha = team-colour mask); the model asks for ".tga"
-//   <dir>/Data/Art/Textures/Fixture_Glow.dds    loose, DXT1
+//   <dir>/steamapps/appmanifest_32470.acf                      what Steam writes for an installed app
+//   <dir>/steamapps/common/Star Wars Empire at War/GameData/Data/
+//       MegaFiles.xml, Fixture.meg (XML, model, strings), Art/Textures/*.dds (loose; the model asks for ".tga")
+//   <dir>/steamapps/common/Star Wars Empire at War/corruption/Data/
+//       MegaFiles.xml, FoC.meg (a GameObjectFiles.xml that adds a FoC unit file)
+//   <dir>/steamapps/workshop/content/32470/1000000001/Data/XML/  a workshop mod adding one unit (--workshop 1000000001)
 #include "eaw/Alo.hpp"
 #include "eaw/Common.hpp"
 #include "eaw/Meg.hpp"
@@ -184,28 +187,48 @@ int main(int argc, char** argv) {
         "    <Space_Model_Name>Not_Here.alo</Space_Model_Name>\n"
         "  </SpaceUnit>\n"
         "</SpaceUnits>\n";
+    const fs::path lib = dir / "steamapps";
+    const fs::path game = lib / "common" / "Star Wars Empire at War";
+    const fs::path eaw = game / "GameData" / "Data", foc = game / "corruption" / "Data";
+    const fs::path mod = lib / "workshop" / "content" / "32470" / "1000000001" / "Data";
     std::vector<uint8_t> meg = MegArchive::build({
         {"Data\\XML\\GameObjectFiles.xml", text("<Game_Object_Files>\n  <File>Fixture_Units.xml</File>\n</Game_Object_Files>\n")},
         {"Data\\XML\\Fixture_Units.xml", text(units)},
         {"Data\\Art\\Models\\Fixture_Frigate.alo", buildAlo(ship())},
         {"Data\\Text\\MasterTextFile_English.dat", TextDb::build({{"TEXT_FIXTURE_FRIGATE", u"Fixture Frigate"}})},
     });
-    bool ok = put(dir / "Data" / "Fixture.meg", meg) &&
-              put(dir / "Data" / "MegaFiles.xml", text("<?xml version=\"1.0\"?>\n<Mega_Files>\n  <File>Data\\Fixture.meg</File>\n</Mega_Files>\n")) &&
-              put(dir / "Data" / "Art" / "Textures" / "Fixture_Hull.dds", hullTexture()) &&
-              put(dir / "Data" / "Art" / "Textures" / "Fixture_Glow.dds", glowTexture());
+    const std::string focFiles = "  <File>Fixture_Units.xml</File>\n  <File>Fixture_FoC_Units.xml</File>\n";
+    std::vector<uint8_t> focMeg = MegArchive::build({
+        {"Data\\XML\\GameObjectFiles.xml", text("<Game_Object_Files>\n" + focFiles + "</Game_Object_Files>\n")},
+        {"Data\\XML\\Fixture_FoC_Units.xml", text("<SpaceUnits>\n  <SpaceUnit Name=\"Fixture_FoC_Gunship\">\n"
+                                                  "    <Variant_Of_Existing_Type>Fixture_Frigate</Variant_Of_Existing_Type>\n"
+                                                  "    <Tactical_Health>900</Tactical_Health>\n  </SpaceUnit>\n</SpaceUnits>\n")},
+    });
+    std::string acf = "\"AppState\"\n{\n\t\"appid\"\t\t\"32470\"\n\t\"name\"\t\t\"Fixture stand-in for Star Wars: Empire at War - Gold Pack\"\n"
+                      "\t\"StateFlags\"\t\t\"4\"\n\t\"installdir\"\t\t\"Star Wars Empire at War\"\n\t\"buildid\"\t\t\"1\"\n}\n";
+    bool ok = put(lib / "appmanifest_32470.acf", text(acf)) &&
+              put(eaw / "Fixture.meg", meg) &&
+              put(eaw / "MegaFiles.xml", text("<?xml version=\"1.0\"?>\n<Mega_Files>\n  <File>Data\\Fixture.meg</File>\n</Mega_Files>\n")) &&
+              put(eaw / "Art" / "Textures" / "Fixture_Hull.dds", hullTexture()) &&
+              put(eaw / "Art" / "Textures" / "Fixture_Glow.dds", glowTexture()) &&
+              put(foc / "FoC.meg", focMeg) &&
+              put(foc / "MegaFiles.xml", text("<?xml version=\"1.0\"?>\n<Mega_Files>\n  <File>Data\\FoC.meg</File>\n</Mega_Files>\n")) &&
+              put(mod / "XML" / "GameObjectFiles.xml", text("<Game_Object_Files>\n" + focFiles + "  <File>Mod_Units.xml</File>\n</Game_Object_Files>\n")) &&
+              put(mod / "XML" / "Mod_Units.xml", text("<SpaceUnits>\n  <SpaceUnit Name=\"Mod_Heavy_Frigate\">\n"
+                                                      "    <Variant_Of_Existing_Type>Fixture_Frigate</Variant_Of_Existing_Type>\n"
+                                                      "    <Tactical_Health>5000</Tactical_Health>\n  </SpaceUnit>\n</SpaceUnits>\n"));
     if (!ok) return 1;
-    if (bulk > 0) {
-        std::string list = "<Game_Object_Files>\n  <File>Fixture_Units.xml</File>\n";
+    if (bulk > 0) {   // loose files in the FoC data folder, as a large mod's would be
+        std::string list = "<Game_Object_Files>\n" + focFiles;
         for (int f = 0; f < bulk; ++f) {
             char n[64];
             std::snprintf(n, sizeof n, "Bulk_%04d.xml", f);
             list += std::string("  <File>") + n + "</File>\n";
-            if (!put(dir / "Data" / "XML" / n, bulkFile(f))) return 1;
+            if (!put(foc / "XML" / n, bulkFile(f))) return 1;
         }
         list += "</Game_Object_Files>\n";
-        if (!put(dir / "Data" / "XML" / "GameObjectFiles.xml", text(list))) return 1;   // loose: overrides the MEG copy
+        if (!put(foc / "XML" / "GameObjectFiles.xml", text(list))) return 1;   // loose: overrides the MEG copy
     }
-    std::printf("wrote fixture data to %s%s\n", dir.string().c_str(), bulk ? " (with bulk XML)" : "");
+    std::printf("wrote stand-in Steam library to %s%s (use --steam %s)\n", dir.string().c_str(), bulk ? " with bulk XML" : "", dir.string().c_str());
     return 0;
 }

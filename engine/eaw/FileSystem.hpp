@@ -55,8 +55,4 @@ private:
 
 bool wildcardMatch(std::string_view pattern, std::string_view text);   // both already normalised
 
-// Data roots of a Steam install, in mount order: GameData (EaW), corruption (FoC), then the workshop mod if given.
-// steamapps is the library's "steamapps" folder; workshopId is the mod's workshop item (app 32470).
-std::vector<std::string> steamRoots(const std::string& steamapps, const std::string& workshopId = {});
-
 }  // namespace foundry::eaw

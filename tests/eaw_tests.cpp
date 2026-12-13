@@ -6,6 +6,7 @@
 #include "eaw/FileSystem.hpp"
 #include "eaw/GameObjects.hpp"
 #include "eaw/Meg.hpp"
+#include "eaw/SteamInstall.hpp"
 #include "eaw/TextDb.hpp"
 #include "eaw/Xml.hpp"
 #include <cmath>
@@ -317,6 +318,86 @@ static void testFileSystemAndObjects(const fs::path& tmp) {
     fs::remove_all(tmp);
 }
 
+static void testSteam(const fs::path& tmp) {
+    // VDF: nesting, escapes, comments, case-insensitive lookup, old and new libraryfolders formats.
+    VdfNode v;
+    std::string err;
+    CHECK(parseVdf("// comment\n\"libraryfolders\"\n{\n  \"0\" { \"path\" \"C:\\\\Steam\" \"apps\" { \"32470\" \"123\" } }\n"
+                   "  \"1\" \"D:\\\\Games\"\n}\n", v, &err));
+    const VdfNode* lf = v.find("LIBRARYFOLDERS");
+    CHECK(lf && lf->children.size() == 2);
+    CHECK(lf && lf->children[0].get("path") == "C:\\Steam" && lf->children[0].find("apps")->get("32470") == "123");
+    CHECK(lf && lf->children[1].value == "D:\\Games");
+    CHECK(!parseVdf("\"a\" { \"b\" \"c\" ", v, &err));   // unterminated block
+    CHECK(!parseVdf("\"a\" }", v, &err));
+    CHECK(!parseVdf("\"a\"", v, &err));
+
+    fs::remove_all(tmp);
+    {
+        fs::path steam = tmp / "Steam", other = tmp / "OtherLib";
+        // The main Steam folder lists a second library; the game lives there.
+        writeText(steam / "steamapps" / "libraryfolders.vdf",
+                  "\"libraryfolders\"\n{\n \"0\" { \"path\" \"" + steam.generic_string() + "\" }\n \"1\" { \"path\" \"" + other.generic_string() + "\" }\n}\n");
+        auto writeAcf = [&](const char* flags) {
+            writeText(other / "steamapps" / "appmanifest_32470.acf",
+                      std::string("\"AppState\"\n{\n \"appid\" \"32470\"\n \"name\" \"Test\"\n \"StateFlags\" \"") + flags +
+                      "\"\n \"installdir\" \"Star Wars Empire at War\"\n \"buildid\" \"42\"\n}\n");
+        };
+        writeAcf("4");
+        fs::path game = other / "steamapps" / "common" / "Star Wars Empire at War";
+        auto megA = MegArchive::build({{"Data\\XML\\GameObjectFiles.xml", bytesOf("<Game_Object_Files/>")},
+                                       {"Data\\Text\\MasterTextFile_English.dat", TextDb::build({{"K", u"v"}})}});
+        fs::create_directories(game / "GameData" / "Data");
+        CHECK(writeFile((game / "GameData" / "Data" / "Config.meg").string(), megA.data(), megA.size()));
+        writeText(game / "GameData" / "Data" / "MegaFiles.xml", "<Mega_Files><File>Data\\Config.meg</File></Mega_Files>");
+
+        // corruption missing -> found but not verified
+        SteamGame g = locateEmpireAtWar(steam.string());
+        CHECK(g.found() && g.buildId == "42" && g.problems.empty());
+        FileSystem fs1;
+        CHECK(!verifyAndMount(g, fs1) && !g.problems.empty() && g.problems[0].find("corruption") != std::string::npos);
+
+        // complete install -> verified, and mods resolve like MODPATH / workshop
+        auto megB = MegArchive::build({{"Data\\XML\\Foc.xml", bytesOf("<x/>")}});
+        fs::create_directories(game / "corruption" / "Data");
+        CHECK(writeFile((game / "corruption" / "Data" / "Patch.meg").string(), megB.data(), megB.size()));
+        writeText(game / "corruption" / "Data" / "MegaFiles.xml", "<Mega_Files><File>Data\\Patch.meg</File></Mega_Files>");
+        writeText(game / "corruption" / "Mods" / "MyMod" / "Data" / "XML" / "Mine.xml", "<m/>");
+        LaunchRequest req{steam.string(), {{false, "Mods/MyMod"}}};
+        FileSystem fs2;
+        std::string msg;
+        CHECK(mountGame(req, fs2, g, msg));
+        CHECK(g.verified() && fs2.exists("Data\\XML\\Foc.xml") && fs2.exists("Data\\XML\\Mine.xml"));
+        CHECK(g.report().find("verified: yes") != std::string::npos);
+        CHECK(fs::path(g.workshopPath("99")).generic_string().find("workshop/content/32470/99") != std::string::npos);
+        req.mods = {{true, "99"}};   // not downloaded
+        FileSystem fs3;
+        CHECK(!mountGame(req, fs3, g, msg) && msg.find("workshop item 99") != std::string::npos);
+
+        // a MegaFiles.xml entry whose archive is gone -> not verified
+        writeText(game / "corruption" / "Data" / "MegaFiles.xml", "<Mega_Files><File>Data\\Patch.meg</File><File>Data\\Gone.meg</File></Mega_Files>");
+        FileSystem fs4;
+        req.mods.clear();
+        CHECK(!mountGame(req, fs4, g, msg) && msg.find("Gone.meg") != std::string::npos);
+        writeText(game / "corruption" / "Data" / "MegaFiles.xml", "<Mega_Files><File>Data\\Patch.meg</File></Mega_Files>");
+
+        // Steam says the install is incomplete -> refused
+        writeAcf("1026");
+        g = locateEmpireAtWar(steam.string());
+        CHECK(g.found() && !g.problems.empty());
+        FileSystem fs5;
+        CHECK(!mountGame(req, fs5, g, msg) && msg.find("incomplete") != std::string::npos);
+
+        // no manifest anywhere -> not found, and the error names where it looked
+        fs::remove(other / "steamapps" / "appmanifest_32470.acf");
+        g = locateEmpireAtWar(steam.string());
+        CHECK(!g.found() && g.report().find(steam.string()) != std::string::npos);
+        FileSystem fs6;
+        CHECK(!mountGame(req, fs6, g, msg));
+    }
+    fs::remove_all(tmp);
+}
+
 int main(int argc, char** argv) {
     fs::path tmp = fs::temp_directory_path() / "foundry_eaw_tests";
     if (argc > 1) tmp = argv[1];
@@ -327,6 +408,7 @@ int main(int argc, char** argv) {
     testDds();
     testAlo();
     testFileSystemAndObjects(tmp);
+    testSteam(tmp / "steam");
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("eaw_tests: all passed\n");
     return 0;

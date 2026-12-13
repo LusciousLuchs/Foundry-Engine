@@ -1,8 +1,33 @@
 # Empire at War on Foundry
 
-Goal: a replacement engine for *Star Wars: Empire at War* / *Forces of Corruption* that runs the game's own data
-(the player's installed copy plus mods such as Thrawn's Revenge) with modern rendering, multithreading and
-memory headroom. Nothing from the game is included in this repository; every tool reads an existing install.
+## Requirements
+1. **Functions like Empire at War** (with Forces of Corruption): the same game, run from the game's own data and
+   mods such as Thrawn's Revenge.
+2. **64-bit.** Only x86-64 Windows builds exist (PE32+); the code refuses to compile for 32-bit
+   (`static_assert` in `engine/eaw/Common.hpp`).
+3. **Runs better than Empire at War:** multithreaded loading and simulation, Vulkan with instancing.
+4. **Legal Steam copy for the assets.** The repository contains no game content. Game data is read only from the
+   player's Steam install, after it passes verification (below); mods mount on top of it.
+
+## Steam install verification
+`engine/eaw/SteamInstall` runs before anything is mounted, in every program (`eawinspect`, `eawviewer`, and later the
+game itself):
+1. Find Steam: `--steam <path>` if given (a Steam folder, a library, or a `steamapps` folder), otherwise the registry
+   (`HKCU\Software\Valve\Steam\SteamPath`, `HKLM\...\Valve\Steam\InstallPath`) and the default install folders.
+   Every library listed in `steamapps\libraryfolders.vdf` is searched.
+2. The library must hold `appmanifest_32470.acf`, which Steam writes for an installed app. It must be for app
+   32470 (Star Wars: Empire at War - Gold Pack), and Steam must report the install complete.
+3. Both `GameData\Data\MegaFiles.xml` (EaW) and `corruption\Data\MegaFiles.xml` (FoC) must exist. Every archive they
+   list must be present with a readable file table, and the core data (`GameObjectFiles.xml`, a `MasterTextFile`)
+   must be there.
+If any step fails, nothing loads and the program says what it checked and what to fix (`eawinspect steam` prints the
+report on its own). Mods then mount in command-line order: `--workshop <id>` (the item's folder in that library) and
+`--mod <dir>` (relative paths are relative to `corruption\`, like the game's `MODPATH=Mods\Name`).
+
+What this is and is not: it confirms that an intact, Steam-managed install is on the machine, and it keeps the engine
+running from files Steam installed. It is not copy protection: the manifest is a text file. The only ownership check
+Steam itself guarantees is its API running as app 32470, which is the publisher's app ID and not available to a
+third-party engine.
 
 ## What exists today (milestone 1: data layer + model viewer)
 
@@ -17,7 +42,8 @@ memory headroom. Nothing from the game is included in this repository; every too
 | ALO models: skeleton, meshes, materials/shader params, vertex/index buffers, lights, proxies, connections | `engine/eaw/Alo` | tested on synthesised models |
 | `eawinspect` CLI: mounts, ls, which, cat, extract, objects, object, text, model, **verify**, meg list/extract/pack | `tools/eawinspect.cpp` | |
 | `eawviewer`: browse object types / model files, render with textures, faction colour, hardpoints, proxies | `eawviewer/main.cpp` | runs under Wine + lavapipe |
-| `eaw_fixture`: writes a small synthetic data tree (and `--bulk N` for load benchmarks) | `tools/eaw_fixture.cpp` | |
+| Steam install location + verification (VDF parser, library discovery, manifest, data integrity), mod mounting | `engine/eaw/SteamInstall` | tested on stand-in libraries |
+| `eaw_fixture`: writes a stand-in Steam library from synthetic files (and `--bulk N` for load benchmarks) | `tools/eaw_fixture.cpp` | |
 | GPU instancing in Foundry (`DrawMeshInstanced`, per-instance faction colour) + viewer fleet test | `engine/render`, `engine/compat` | runs under Wine + lavapipe |
 
 Every parser was also run against 40,000 randomly corrupted inputs under AddressSanitizer/UBSan without a crash;
@@ -35,31 +61,31 @@ real install:
 
 ### Help wanted: run `verify` on your install
 ```
-eawinspect --steam "C:\Program Files (x86)\Steam\steamapps" --workshop <ThrawnsRevengeWorkshopId> mounts
-eawinspect --steam "C:\Program Files (x86)\Steam\steamapps" --workshop <id> verify  > verify.txt
-eawinspect --steam ... --workshop <id> objects  > objects.txt
-eawinspect --steam ... --workshop <id> model <some ship>.alo
+eawinspect steam
+eawinspect --workshop <ThrawnsRevengeWorkshopId> mounts
+eawinspect --workshop <id> verify  > verify.txt
+eawinspect --workshop <id> objects  > objects.txt
+eawinspect --workshop <id> model <some ship>.alo
 ```
-The workshop ID is the number at the end of the mod's Steam Workshop page URL. `--steam` mounts `GameData` (EaW), then
-`corruption` (FoC), then the workshop folder. For a mod in `corruption\Mods\<name>` use `--steam ... --root "<that folder>"`
-instead. `verify` parses every XML, ALO, DDS and DAT the game would see and lists failures and warnings. Its output is
+Steam is found automatically; add `--steam "<Steam folder>"` if it is somewhere unusual. The workshop ID is the number
+at the end of the mod's Steam Workshop page URL. For a mod in `corruption\Mods\<name>` use `--mod Mods\<name>` instead. `verify` parses every XML, ALO, DDS and DAT the game would see and lists failures and warnings. Its output is
 what moves this from "tested on synthetic files" to "tested on the game".
 
 ### Viewer
 ```
-eawviewer.exe --steam "C:\Program Files (x86)\Steam\steamapps" --workshop <id>
-eawviewer.exe --root <dir> [--object <TypeName> | --model <file.alo>] [--lang English]
+eawviewer.exe [--steam <Steam folder>] [--workshop <id> | --mod <dir>]... [--object <TypeName> | --model <file.alo>] [--lang English]
 ```
 `--fleet N` (or the "Fleet test" slider) draws N copies of the model as two opposing fleets; "GPU instancing"
 switches between one draw per ship and one draw per mesh part, and the panel shows the CPU cost of each.
 Left-drag orbits, mouse wheel zooms. The left panel filters object types (or raw model files); the right panel shows the
 type's display name, variant chain, a few stats, the model's source (which MEG or loose file), meshes and any missing
 textures. Models are scaled to fit the view; their real size is shown in the panel.
-Headless check (what CI-like runs here use):
+Headless check (what the runs here use). `eaw_fixture` writes a stand-in Steam library (manifest, GameData,
+corruption, a workshop mod) built from synthetic files, so the verification path is the same as for a real install:
 ```
-build/eaw_fixture fixture
+build/eaw_fixture steamlib
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a wine build-win/eawviewer.exe \
-    --root 'Z:<abs path>/fixture' --object Fixture_Frigate --frames 30 --screenshot 'Z:<abs path>/shot.png'
+    --steam 'Z:<abs path>/steamlib' --object Fixture_Frigate --frames 30 --screenshot 'Z:<abs path>/shot.png'
 ```
 
 ### Measured
@@ -92,7 +118,8 @@ this table does not measure the original game. Frame times here (51-200 ms) come
 
 ## Why large mods run slowly, and what this engine changes
 
-The Steam release already ships a 64-bit executable, so address space alone is not what holds big mods back. The
+The Steam release has had a 64-bit executable since 2017, so being 64-bit is necessary but not what holds big mods
+back. The
 likely costs, to be confirmed by profiling the original with a large mod:
 1. **One simulation thread.** Every unit, projectile, hardpoint and script tick runs serially. Plan: fixed-tick
    deterministic simulation on a job system (Foundry's `core/` roadmap), with systems split by data (movement,
@@ -118,7 +145,7 @@ likely costs, to be confirmed by profiling the original with a large mod:
 Multiplayer compatibility with the original game is not a goal.
 
 ## Layout
-    engine/eaw/      Common (CRC32, paths, reader), Meg, FileSystem, Xml, GameObjects, TextDb, Dds, Alo
+    engine/eaw/      Common (CRC32, paths, reader), Meg, FileSystem, Xml, GameObjects, TextDb, Dds, Alo, SteamInstall
     tools/           eawinspect.cpp, eaw_fixture.cpp
     eawviewer/       the viewer (Windows; Dear ImGui + Foundry compat layer)
     shaders/eaw/     viewer mesh shaders, single and instanced (GLSL 330, ported to SPIR-V by tools/shaders.py)

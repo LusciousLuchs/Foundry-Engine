@@ -2,13 +2,15 @@
 //
 //   eawinspect [mount options] <command> [args]
 //
-// Mount options (repeatable; later roots override earlier ones, like the game's MODPATH):
-//   --root <dir>            a directory containing Data\ (GameData, corruption, a mod folder)
-//   --steam <steamapps>     shortcut: mounts common\Star Wars Empire at War\GameData then ...\corruption
-//   --workshop <id>         with --steam: also mounts workshop\content\32470\<id> (e.g. Thrawn's Revenge)
+// Game data always comes from the player's Steam install of Empire at War (app 32470), which is located and
+// verified first (see engine/eaw/SteamInstall.hpp); then EaW, FoC and any mods are mounted in that order.
+//   --steam <dir>           Steam folder, library or steamapps folder (default: found via the registry / default paths)
+//   --workshop <id>         mount a Steam Workshop mod (e.g. Thrawn's Revenge), repeatable, in load order
+//   --mod <dir>             mount a mod folder; relative paths are relative to corruption\ (like MODPATH=Mods\X)
 //   --threads <n>           worker threads for objects/verify (default: all cores)
 //
 // Commands:
+//   steam                       where the install is and whether it passes verification
 //   mounts                      roots, archives, file counts, mount log
 //   ls <pattern>                list files ('*' and '?' wildcards), e.g. ls "Data\Art\Models\*ISD*"
 //   which <path>                every copy of a file, highest priority first
@@ -30,6 +32,7 @@
 #include "eaw/FileSystem.hpp"
 #include "eaw/GameObjects.hpp"
 #include "eaw/Meg.hpp"
+#include "eaw/SteamInstall.hpp"
 #include "eaw/TextDb.hpp"
 #include "eaw/Xml.hpp"
 #include <algorithm>
@@ -47,8 +50,8 @@ using Clock = std::chrono::steady_clock;
 
 static int usage() {
     std::fprintf(stderr,
-                 "usage: eawinspect [--root <dir>]... [--steam <steamapps> [--workshop <id>]] [--threads n] <command> [args]\n"
-                 "commands: mounts | ls <pattern> | which <path> | cat <path> | extract <pattern> <outdir> | objects [pattern]\n"
+                 "usage: eawinspect [--steam <dir>] [--workshop <id>]... [--mod <dir>]... [--threads n] <command> [args]\n"
+                 "commands: steam | mounts | ls <pattern> | which <path> | cat <path> | extract <pattern> <outdir> | objects [pattern]\n"
                  "          object <name> | text <key|pattern> [lang] | model <path> | verify [pattern]\n"
                  "          meg list <file.meg> | meg extract <file.meg> <outdir> | meg pack <out.meg> <dir>\n");
     return 2;
@@ -199,15 +202,14 @@ static int verify(const FileSystem& vfs, const std::string& pattern, int threads
 }
 
 int main(int argc, char** argv) {
-    std::vector<std::string> roots;
-    std::string steam, workshop;
+    LaunchRequest req;
     int threads = int(std::max(1u, std::thread::hardware_concurrency()));
     int i = 1;
     for (; i < argc; ++i) {
         std::string a = argv[i];
-        if (a == "--root" && i + 1 < argc) roots.push_back(argv[++i]);
-        else if (a == "--steam" && i + 1 < argc) steam = argv[++i];
-        else if (a == "--workshop" && i + 1 < argc) workshop = argv[++i];
+        if (a == "--steam" && i + 1 < argc) req.steamHint = argv[++i];
+        else if (a == "--workshop" && i + 1 < argc) req.mods.push_back({true, argv[++i]});
+        else if (a == "--mod" && i + 1 < argc) req.mods.push_back({false, argv[++i]});
         else if (a == "--threads" && i + 1 < argc) threads = std::max(1, std::atoi(argv[++i]));
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else break;
@@ -216,17 +218,12 @@ int main(int argc, char** argv) {
     std::string cmd = argv[i++];
     if (cmd == "meg") return megCommand(argc, argv, i);
 
-    if (!steam.empty()) {   // the install goes underneath any explicit --root (extra mods)
-        std::vector<std::string> pre = steamRoots(steam, workshop);
-        roots.insert(roots.begin(), pre.begin(), pre.end());
-    }
-    if (roots.empty()) { std::fprintf(stderr, "no data roots: pass --root <dir> or --steam <steamapps>\n"); return 2; }
-
     FileSystem vfs;
-    for (const std::string& r : roots) {
-        std::string err;
-        if (!vfs.mount(r, &err)) { std::fprintf(stderr, "mount failed: %s\n", err.c_str()); return 1; }
-    }
+    SteamGame game;
+    std::string message;
+    bool mounted = mountGame(req, vfs, game, message);
+    if (cmd == "steam") { std::printf("%s", (mounted ? game.report() : message).c_str()); return mounted ? 0 : 1; }
+    if (!mounted) { std::fprintf(stderr, "%s", message.c_str()); return 1; }
 
     if (cmd == "mounts") {
         for (const std::string& r : vfs.roots()) std::printf("root  %s\n", r.c_str());

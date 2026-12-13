@@ -2,11 +2,12 @@
 // Mounts the game's data the way the game does, loads every object type, and renders a type's .alo model with its
 // textures, faction colour, hardpoints and proxies. This is the first piece of a replacement engine, not a game.
 //
-//   eawviewer.exe --steam "C:\Program Files (x86)\Steam\steamapps" [--workshop <id>] [--root <dir>]...
+//   eawviewer.exe [--steam <Steam folder>] [--workshop <id>]... [--mod <dir>]...
 //                 [--object <type>] [--model <path.alo>] [--lang English]
 //                 [--frames N --screenshot out.png] [--yaw degrees] [--pitch degrees]
 //                 [--fleet N [--no-instancing]]   fleet test: N copies of the model, timings printed at exit
-// Mouse: left-drag orbits, wheel zooms. Everything else is in the panels.
+// Game data comes only from a verified Steam install of Empire at War (see engine/eaw/SteamInstall.hpp); without one
+// the window shows what was checked and why it failed. Mouse: left-drag orbits, wheel zooms.
 #include "compat/raylib.hpp"
 #include "ui/rlImGui.hpp"
 #include "eaw_shader_strings.hpp"
@@ -15,6 +16,7 @@
 #include "eaw/Dds.hpp"
 #include "eaw/FileSystem.hpp"
 #include "eaw/GameObjects.hpp"
+#include "eaw/SteamInstall.hpp"
 #include "eaw/TextDb.hpp"
 #include <algorithm>
 #include <chrono>
@@ -200,8 +202,8 @@ LoadedModel loadModel(const eaw::FileSystem& fs, TextureCache& tex, const std::s
 }
 
 struct Args {
-    std::vector<std::string> roots;
-    std::string steam, workshop, object, model, shot, lang = "English";
+    eaw::LaunchRequest launch;
+    std::string object, model, shot, lang = "English";
     int frames = -1, fleet = 0;
     bool instancing = true;
     float yaw = 35, pitch = 22;
@@ -214,9 +216,9 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         std::string s = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
-        if (s == "--root") a.roots.push_back(next());
-        else if (s == "--steam") a.steam = next();
-        else if (s == "--workshop") a.workshop = next();
+        if (s == "--steam") a.launch.steamHint = next();
+        else if (s == "--workshop") a.launch.mods.push_back({true, next()});
+        else if (s == "--mod") a.launch.mods.push_back({false, next()});
         else if (s == "--object") a.object = next();
         else if (s == "--model") a.model = next();
         else if (s == "--lang") a.lang = next();
@@ -227,14 +229,15 @@ int main(int argc, char** argv) {
         else if (s == "--fleet") a.fleet = std::atoi(next().c_str());
         else if (s == "--no-instancing") a.instancing = false;
     }
-    if (!a.steam.empty()) { auto pre = eaw::steamRoots(a.steam, a.workshop); a.roots.insert(a.roots.begin(), pre.begin(), pre.end()); }
 
     // ---- data ----
     eaw::FileSystem fs;
-    std::vector<std::string> mountErrors;
-    for (const std::string& r : a.roots) { std::string e; if (!fs.mount(r, &e)) mountErrors.push_back(e); }
+    eaw::SteamGame game;
+    std::string launchMessage;
+    const bool ready = eaw::mountGame(a.launch, fs, game, launchMessage);
+    std::printf("%s", ready ? game.report().c_str() : launchMessage.c_str());
     eaw::GameObjectDb db;
-    bool haveDb = !a.roots.empty() && db.load(fs);
+    bool haveDb = ready && db.load(fs);
     eaw::TextDb text;
     { std::vector<uint8_t> b; if (fs.read("Data\\Text\\MasterTextFile_" + a.lang + ".dat", b)) text.parse(b); }
     std::printf("mounted %zu roots: %zu MEGs, %zu loose files in %.3fs; %zu object types in %.3fs (%d threads); %zu strings\n",
@@ -407,8 +410,11 @@ int main(int argc, char** argv) {
         ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_Once);
         ImGui::SetNextWindowSize(ImVec2(360, float(GetScreenHeight() - 20)), ImGuiCond_Once);
         if (ImGui::Begin("Browse")) {
-            if (a.roots.empty()) ImGui::TextWrapped("No data mounted. Start with --steam <steamapps> [--workshop <id>] or --root <dir>.");
-            for (const std::string& e : mountErrors) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", e.c_str());
+            if (!ready) {
+                ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "No verified Empire at War install");
+                ImGui::TextWrapped("%s", launchMessage.c_str());
+                ImGui::TextWrapped("Pass the Steam folder with --steam <path> if it is not in the default place.");
+            }
             ImGui::InputTextWithHint("##filter", "filter (e.g. *destroyer*)", filter, sizeof filter);
             if (ImGui::BeginTabBar("src")) {
                 if (ImGui::BeginTabItem("Object types")) { tab = 0; ImGui::EndTabItem(); }

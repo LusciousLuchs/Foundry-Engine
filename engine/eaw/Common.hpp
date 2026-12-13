@@ -7,6 +7,8 @@
 #include <string_view>
 #include <vector>
 
+static_assert(sizeof(void*) == 8, "the Empire at War engine is 64-bit only");
+
 namespace foundry::eaw {
 
 // Standard CRC-32 (IEEE 802.3, reflected 0xEDB88320). The game hashes upper-cased names with it

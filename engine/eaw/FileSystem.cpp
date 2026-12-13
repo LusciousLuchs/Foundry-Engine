@@ -21,13 +21,6 @@ bool wildcardMatch(std::string_view p, std::string_view t) {
     return pi == p.size();
 }
 
-std::vector<std::string> steamRoots(const std::string& steamapps, const std::string& workshopId) {
-    fs::path game = fs::path(steamapps) / "common" / "Star Wars Empire at War";
-    std::vector<std::string> r = {(game / "GameData").string(), (game / "corruption").string()};
-    if (!workshopId.empty()) r.push_back((fs::path(steamapps) / "workshop" / "content" / "32470" / workshopId).string());
-    return r;
-}
-
 void FileSystem::addLayer(Layer layer) {
     uint32_t id = uint32_t(layers_.size());
     layers_.push_back(std::make_unique<Layer>(std::move(layer)));
