@@ -227,6 +227,7 @@ void DrawSphereWires(Vector3 center, float radius, int rings, int slices, Color 
 void DrawPlane(Vector3 center, Vector2 size, Color c);
 void DrawGrid(int slices, float spacing);
 void DrawMesh(Mesh mesh, Material material, Matrix transform);
+void DrawMeshInstanced(Mesh mesh, Material material, const Matrix* transforms, int instances);
 
 Mesh GenMeshPlane(float width, float length, int resX, int resZ);
 Mesh GenMeshCube(float width, float height, float length);

@@ -28,6 +28,9 @@ struct Vertex {                      // 36 bytes; attribute locations 0..3 match
 };
 using Vertex3D = Vertex;             // (zero normal = unlit)
 struct Vertex2D { float x, y; uint8_t r, g, b, a; };
+// One copy of a GPU-resident mesh drawn with the built-in lighting: model matrix (column-major, raylib convention) and
+// a tint multiplied into the vertex colours (rgba, 0..1).
+struct Instance { float model[16]; float tint[4]; };
 
 enum class Blend : uint8_t { Off, Alpha, Additive, Multiplied };
 enum class Topo : uint8_t { Triangles, Lines };
@@ -116,6 +119,10 @@ public:
     void updateMeshAttribute(int id, int attrib, const void* data, size_t bytes, size_t byteOffset);   // raylib attrib: 0 pos, 1 uv, 2 normal, 3 colour
     void destroyMesh(int id);                                                       // freed once the GPU is done with it
     void drawCustomMesh(int shader, int mesh, Topo topo, const StdUniforms& u, int texture);
+    // Draw a GPU-resident mesh with the built-in lighting, once per instance, in one draw call (inside begin3D).
+    // The vertices stay on the GPU and are transformed there; opaque instances cast sun shadows. Back faces are
+    // culled when culling is on (setCullBack), with counter-clockwise front faces (glTF, raylib).
+    void drawLitMesh(int mesh, const Instance* inst, uint32_t n, int texture = 0);
     // Draw with a ported shader. Vertices are in the space the shader expects (mesh-local for 3D,
     // pixels for 2D); matrices come in `u`. texture 0 = white.
     void drawCustom(int shader, const Vertex* v, uint32_t n, Topo topo, const StdUniforms& u, int texture);
@@ -155,13 +162,14 @@ private:
         bool vpOn = false;
         int vp[4]{0, 0, 0, 0};
     };
-    enum Kind : uint8_t { kLit = 0, kUi = 1, kCustom = 2, kSprite = 3 };
+    enum Kind : uint8_t { kLit = 0, kUi = 1, kCustom = 2, kSprite = 3, kLitMesh = 4 };
     struct Cmd {
         Kind kind; Topo topo; State st;
         bool overlay = false;
         int shader = 0, segment = -1, texture = 0, mesh = 0;
         uint8_t pass = 0;                // 0 = window, k > 0 = passes_[k]
         uint32_t first = 0, count = 0, uboOffset = 0;
+        uint32_t instFirst = 0, instCount = 1;   // kLitMesh: instances in the frame's instance buffer
     };
     struct Shader {
         VkShaderModule vs = nullptr, fs = nullptr;
@@ -185,7 +193,7 @@ private:
     };
     struct Pass { int target = 0; float clear[4]{0, 0, 0, 1}; bool clearSet = false; };
     struct Target { rhi::vk::Image color, depth; int texture = 0, w = 0, h = 0; bool used = false; };
-    struct FrameRes { rhi::vk::Buffer verts, ubo, lights; VkDescriptorSet lightSet = nullptr, dynSet = nullptr; };
+    struct FrameRes { rhi::vk::Buffer verts, ubo, lights, inst; VkDescriptorSet lightSet = nullptr, dynSet = nullptr; };
 
     bool createPipelineLayouts();
     VkPipeline getPipeline(const Cmd& c);
@@ -205,8 +213,8 @@ private:
     VkPipelineLayout litLayout_ = nullptr, uiLayout_ = nullptr, customLayout_ = nullptr, shadowLayout_ = nullptr, spriteLayout_ = nullptr;
     float xf2_[6]{1, 0, 0, 1, 0, 0};
     bool xf2On_ = false;
-    VkShaderModule mods_[7]{};      // lit.vert lit.frag ui.vert ui.frag shadow.vert sprite.vert sprite.frag
-    VkPipeline shadowPipe_ = nullptr;
+    VkShaderModule mods_[9]{};      // lit.vert lit.frag ui.vert ui.frag shadow.vert sprite.vert sprite.frag litmesh.vert shadow_inst.vert
+    VkPipeline shadowPipe_ = nullptr, shadowInstPipe_ = nullptr;
     std::unordered_map<uint64_t, VkPipeline> pipes_;
     rhi::vk::Image shadow_;
     VkSampler shadowSampler_ = nullptr;
@@ -223,6 +231,7 @@ private:
     bool inFrame_ = false, overlay_ = false;
     int slot_ = 0, curSeg_ = -1;
     uint32_t nVerts_ = 0, maxVerts_ = 0, uboUsed_ = 0, uboSize_ = 0, dropped_ = 0;
+    uint32_t nInst_ = 0, maxInst_ = 0;
     State st_;
     std::vector<Cmd> cmds_;
     std::vector<std::vector<float>> segs_;      // 20 floats each: viewProj + camPos

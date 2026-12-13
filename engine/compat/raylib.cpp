@@ -420,11 +420,29 @@ static void drawMeshCustom(const Mesh& m, const Material& mat, Matrix t) {
     s.rend.drawCustom(int(mat.shader.id), verts.data(), uint32_t(verts.size()), render::Topo::Triangles, u, tex);
 }
 
+// The built-in lit path can draw a resident mesh on the GPU when nothing needs per-vertex CPU work: it has normals
+// (otherwise the CPU path makes flat ones) and no lit texture (the CPU path box-projects its UVs in world space).
+static bool gpuLitEligible(const Mesh& m, const Material& mat) {
+    const int litTex = mat.maps ? int(mat.maps[MATERIAL_MAP_ALBEDO].texture.id) : 0;
+    return m.vaoId != 0 && m.normals != nullptr && litTex == 0;
+}
+static render::Instance makeInstance(Matrix t, Color tint) {
+    render::Instance in{};
+    toFloats(t, in.model);
+    in.tint[0] = tint.r / 255.0f; in.tint[1] = tint.g / 255.0f; in.tint[2] = tint.b / 255.0f; in.tint[3] = tint.a / 255.0f;
+    return in;
+}
+
 void DrawMesh(Mesh m, Material mat, Matrix t) {
     if (!m.vertices || m.vertexCount <= 0) return;
     if (S().xformActive) t = MatrixMultiply(t, S().transform);   // rlMultMatrixf: the model transform comes after the per-draw one
     if (mat.shader.id != 0) { drawMeshCustom(m, mat, t); return; }
     Color tint = (mat.maps ? mat.maps[MATERIAL_MAP_ALBEDO].color : WHITE);
+    if (gpuLitEligible(m, mat)) {   // resident mesh: the GPU transforms it (one instance)
+        render::Instance in = makeInstance(t, tint);
+        S().rend.drawLitMesh(int(m.vaoId), &in, 1);
+        return;
+    }
     // Normal matrix = cofactors of the upper 3x3 (inverse-transpose up to scale).
     float a = t.m0, b = t.m4, c = t.m8, d = t.m1, e = t.m5, f = t.m9, g = t.m2, h = t.m6, i = t.m10;
     float nm[9] = {e * i - f * h, f * g - d * i, d * h - e * g,
@@ -471,6 +489,25 @@ void DrawMesh(Mesh m, Material mat, Matrix t) {
         S().rend.tri(v0, v1, v2);
     }
     if (litTex) S().rend.setLitTexture(0);
+}
+
+// raylib's DrawMeshInstanced: one draw for many copies of a mesh. Resident meshes on the built-in lit path go to
+// the GPU in one instanced draw; anything else falls back to a DrawMesh per transform.
+void DrawMeshInstanced(Mesh m, Material mat, const Matrix* transforms, int count) {
+    if (!transforms || count <= 0 || !m.vertices || m.vertexCount <= 0) return;
+    if (mat.shader.id == 0 && gpuLitEligible(m, mat)) {
+        const Color tint = mat.maps ? mat.maps[MATERIAL_MAP_ALBEDO].color : WHITE;
+        static std::vector<render::Instance> inst;
+        inst.resize(size_t(count));
+        for (int k = 0; k < count; ++k) {
+            Matrix t = transforms[k];
+            if (S().xformActive) t = MatrixMultiply(t, S().transform);
+            inst[size_t(k)] = makeInstance(t, tint);
+        }
+        S().rend.drawLitMesh(int(m.vaoId), inst.data(), uint32_t(count));
+        return;
+    }
+    for (int k = 0; k < count; ++k) DrawMesh(m, mat, transforms[k]);
 }
 
 // ---- mesh generation (unindexed triangle lists with normals) ----

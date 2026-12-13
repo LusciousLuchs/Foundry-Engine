@@ -14,9 +14,9 @@ int main() {
     for (auto& c : cases) {
         Mesh m = GenMeshSphere(1, c.rings, c.slices);
         Mesh cpuCopy = m; cpuCopy.vaoId = 0;   // same data, not resident: re-sent on every draw
-        for (int pass = 0; pass < 3; ++pass) {
-            const Material& mat = pass == 2 ? builtin : custom;
-            const Mesh& mesh = pass == 0 ? m : cpuCopy;
+        for (int pass = 0; pass < 4; ++pass) {
+            const Material& mat = pass >= 2 ? builtin : custom;
+            const Mesh& mesh = (pass == 0 || pass == 3) ? m : cpuCopy;
             const int calls = std::max(20, 200000 / std::max(1, m.triangleCount));
             double best = 1e9;
             for (int rep = 0; rep < 4; ++rep) {
@@ -29,7 +29,7 @@ int main() {
                 EndDrawing();
                 best = std::min(best, std::chrono::duration<double, std::micro>(t1 - t0).count() / calls);
             }
-            std::printf("%-10s %-26s %8.1f us/call  (%d tris -> %.0f ns/tri)\n", c.name, pass == 0 ? "custom, GPU-resident" : pass == 1 ? "custom, re-sent (old)" : "built-in lit (CPU xform)", best, m.triangleCount, best * 1000.0 / m.triangleCount);
+            std::printf("%-10s %-26s %8.1f us/call  (%d tris -> %.0f ns/tri)\n", c.name, pass == 0 ? "custom, GPU-resident" : pass == 1 ? "custom, re-sent (old)" : pass == 2 ? "built-in lit, not resident" : "built-in lit, GPU-resident", best, m.triangleCount, best * 1000.0 / m.triangleCount);
         }
         UnloadMesh(m);
     }

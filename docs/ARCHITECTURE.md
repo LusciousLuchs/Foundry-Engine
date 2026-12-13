@@ -64,16 +64,23 @@ Known differences from raylib:
 - Audio needs `-DFOUNDRY_RAYLIB_DIR=<raylib/src>` (the engine builds `raudio.c` from there); sound output itself is untested here.
 
 ## Measured performance (CPU cost of submitting a draw; GPU time not included)
-`examples/bench_drawmesh.cpp`, Release build, per `DrawMesh` call:
+`examples/bench_drawmesh.cpp`, Release build, per `DrawMesh` call (Wine, lavapipe):
 
-| Mesh | GPU-resident (custom shader) | Re-sent each draw | Built-in lit (CPU transform) |
-|---|---|---|---|
-| 256 tris | 0.2 µs | 6.6 µs | 8.8 µs |
-| 2,048 tris | 0.3 µs | 99 µs | 69 µs |
-| 20,000 tris | 0.4 µs | 1,090 µs | 654 µs |
+| Mesh | Custom shader, resident | Custom shader, re-sent each draw | Built-in lit, resident | Built-in lit, not resident |
+|---|---|---|---|---|
+| 256 tris | 0.3 µs | 6.0 µs | 0.1 µs | 14.6 µs |
+| 2,048 tris | 0.3 µs | 88 µs | 0.1 µs | 119 µs |
+| 20,000 tris | 0.6 µs | 989 µs | 0.2 µs | 1,217 µs |
 
-Resident meshes cost the same regardless of size (one uniform snapshot + one command); GPU time is separate and was
-only measured on a software rasteriser, so it says nothing about real GPUs.
+Resident meshes cost the same regardless of size (one command plus a uniform snapshot or an 80-byte instance record); GPU
+time is separate and was only measured on a software rasteriser, so it says nothing about real GPUs.
+
+Built-in lit drawing of a resident mesh (`UploadMesh`, which `GenMesh*` does for you) goes through `Renderer::drawLitMesh`:
+the vertex shader (`litmesh.vert`) applies a per-instance model matrix and tint, and the sun shadow pass uses
+`shadow_inst.vert`. `DrawMeshInstanced` sends many transforms in one draw. A mesh without normals, or a material with a lit
+texture (whose UVs the CPU path box-projects in world space), still takes the CPU-transformed path.
+`examples/instancing_demo.cpp` draws the same field both ways side by side; at 1,600 objects submission costs 77 µs a frame
+instanced against 33 ms CPU-transformed.
 
 ## Dear ImGui
 `engine/ui/rlImGui.{hpp,cpp}` is a Dear ImGui 1.92 backend on the renderer with the entry points the game uses from rlImGui
