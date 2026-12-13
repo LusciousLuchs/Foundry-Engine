@@ -82,13 +82,20 @@ inline Entity entityOf(const Registry& reg, const physics::JoltWorld& world, phy
     return reg.valid(e) ? e : kNull;
 }
 
-// Copies poses of awake dynamic/kinematic bodies into their Transforms. Returns how many changed.
+// Copies poses of awake dynamic/kinematic bodies into their Transforms. Returns how many changed. Only the bodies
+// Jolt reports as active are visited, so a world of 100k sleeping or static bodies costs nothing here.
 inline size_t syncFromPhysics(Registry& reg, const physics::JoltWorld& world) {
+    thread_local std::vector<physics::BodyId> active;
+    world.activeBodies(active);
     size_t n = 0;
-    for (auto [e, t, b] : reg.view<Transform, Body>().each()) {
-        if (b.id == physics::kNoBody || !world.active(b.id)) continue;
-        t.position = world.position(b.id);
-        t.rotation = world.rotation(b.id);
+    for (physics::BodyId id : active) {
+        const Entity e = Entity(uint32_t(world.userData(id)));
+        if (!reg.valid(e)) continue;
+        const Body* b = reg.try_get<Body>(e);
+        Transform* t = reg.try_get<Transform>(e);
+        if (!b || !t || b->id != id) continue;   // not an ECS-owned body (user data is something else)
+        t->position = world.position(id);
+        t->rotation = world.rotation(id);
         ++n;
     }
     return n;
@@ -116,19 +123,36 @@ inline void modelMatrix(const Transform& t, DV3 origin, float out[16]) {
     ro.model(t.position, t.rotation, t.scale, out);
 }
 
-// Groups visible Renderables by mesh. `batches` is reused between frames (cleared, capacity kept).
-inline void gatherInstances(Registry& reg, DV3 origin, std::vector<InstanceBatch>& batches) {
+// For entities that never move (static bricks, props): a separate component so gatherInstances (every frame) only
+// walks the moving set. Gather these with gatherStatic once, again after edits or a render-origin rebase.
+struct StaticRenderable : Renderable {};
+
+namespace detail {
+template <class R, class View>
+inline void gatherInto(View view, DV3 origin, std::vector<InstanceBatch>& batches) {
     for (InstanceBatch& b : batches) { b.matrices.clear(); b.colors.clear(); }
-    for (auto [e, t, r] : reg.view<Transform, Renderable>().each()) {
+    InstanceBatch* last = nullptr;
+    for (auto [e, t, r] : view.each()) {
         if (!r.visible || r.mesh <= 0) continue;
-        InstanceBatch* batch = nullptr;
-        for (InstanceBatch& b : batches) if (b.mesh == r.mesh) { batch = &b; break; }
-        if (!batch) { batches.push_back({}); batch = &batches.back(); batch->mesh = r.mesh; }
-        size_t at = batch->matrices.size();
+        InstanceBatch* batch = last && last->mesh == r.mesh ? last : nullptr;
+        if (!batch) for (InstanceBatch& b : batches) if (b.mesh == r.mesh) { batch = &b; break; }
+        if (!batch) { batches.push_back({}); batch = &batches.back(); batch->mesh = r.mesh; last = nullptr; }
+        last = batch;
+        const size_t at = batch->matrices.size();
         batch->matrices.resize(at + 16);
         modelMatrix(t, origin, &batch->matrices[at]);
         batch->colors.insert(batch->colors.end(), r.color, r.color + 4);
     }
+}
+} // namespace detail
+
+// Groups visible Renderables by mesh. `batches` is reused between frames (cleared, capacity kept).
+inline void gatherInstances(Registry& reg, DV3 origin, std::vector<InstanceBatch>& batches) {
+    detail::gatherInto<Renderable>(reg.view<Transform, Renderable>(), origin, batches);
+}
+// The StaticRenderables, same layout.
+inline void gatherStatic(Registry& reg, DV3 origin, std::vector<InstanceBatch>& batches) {
+    detail::gatherInto<StaticRenderable>(reg.view<Transform, StaticRenderable>(), origin, batches);
 }
 
 } // namespace foundry::ecs

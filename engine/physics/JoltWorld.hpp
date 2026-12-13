@@ -153,6 +153,8 @@ public:
     V3 angularVelocity(BodyId id) const;
     float mass(BodyId id) const;
     bool active(BodyId id) const;
+    // Awake dynamic and kinematic bodies (cheap: Jolt keeps the list; use it to sync only what moved).
+    void activeBodies(std::vector<BodyId>& out) const;
     Motion motion(BodyId id) const;
     uint64_t userData(BodyId id) const;
     void setUserData(BodyId id, uint64_t data);

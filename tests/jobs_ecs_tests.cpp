@@ -98,6 +98,26 @@ int main() {
         reg.get<ecs::Renderable>(boxes[0]).visible = false;
         ecs::gatherInstances(reg, {}, batches);
         CHECK(batches.size() == 3 && batches[0].count() + batches[1].count() + batches[2].count() == 199);
+        // static renderables are gathered separately
+        for (int i = 0; i < 5; ++i) {
+            ecs::Entity s = reg.create();
+            reg.emplace<ecs::Transform>(s, ecs::Transform{{double(i), 0, 0}, {}, {1, 1, 1}});
+            reg.emplace<ecs::StaticRenderable>(s, ecs::StaticRenderable{{9, {1, 2, 3, 255}, true}});
+        }
+        ecs::gatherInstances(reg, {}, batches);
+        CHECK(batches.size() == 3 && batches[0].count() + batches[1].count() + batches[2].count() == 199);
+        std::vector<ecs::InstanceBatch> statics;
+        ecs::gatherStatic(reg, {}, statics);
+        CHECK(statics.size() == 1 && statics[0].mesh == 9 && statics[0].count() == 5);
+        if (statics.size() == 1 && statics[0].count() == 5) {
+            float sx = 0; for (int i = 0; i < 5; ++i) sx += statics[0].matrices[size_t(i) * 16 + 12];
+            CHECK(sx == 10.0f);   // x = 0..4 in some order
+        }
+        // sync visits only awake bodies: once everything sleeps nothing is copied
+        for (int i = 0; i < 300; ++i) world.step(1 / 60.0f);
+        std::vector<physics::BodyId> awake;
+        world.activeBodies(awake);
+        CHECK(ecs::syncFromPhysics(reg, world) == awake.size());
         // destroying entities removes their bodies
         for (int i = 0; i < 50; ++i) reg.destroy(boxes[size_t(i)]);
         CHECK(world.bodyCount() == 151);

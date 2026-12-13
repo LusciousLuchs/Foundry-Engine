@@ -409,6 +409,13 @@ float JoltWorld::mass(BodyId id) const {
     return inv > 0 ? 1.0f / inv : 0.0f;
 }
 bool JoltWorld::active(BodyId id) const { return m_->bi().IsActive(jb(id)); }
+void JoltWorld::activeBodies(std::vector<BodyId>& out) const {
+    out.clear();
+    JPH::BodyIDVector ids;
+    m_->system.GetActiveBodies(JPH::EBodyType::RigidBody, ids);
+    out.reserve(ids.size());
+    for (JPH::BodyID id : ids) out.push_back(id.GetIndexAndSequenceNumber());
+}
 Motion JoltWorld::motion(BodyId id) const {
     switch (m_->bi().GetMotionType(jb(id))) {
     case JPH::EMotionType::Static: return Motion::Static;
