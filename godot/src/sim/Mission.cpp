@@ -225,10 +225,10 @@ void setupMission(World& w, Mission& m, MissionType t, Type playerType, uint64_t
             const float hdg = std::atan2(-from.z, -from.x);
             if (side == Nation::USN) {
                 spawnStrike(w, m, Nation::IJN, Type::B5N, 6, 4, cv.pos + from * 30000.0f + V3{0, 2800, 0}, hdg, homeCv, 0.55f, 0.6f, -1, m.raid);
-                w.say("Fighter Direction: Raid bearing 300, 16 miles, angels 9: torpedo planes and Zekes. Scramble the ready fighter!", Msg::Radio);
+                w.say("Fighter Direction: Raid bearing 300, 16 miles, angels 9: Japanese torpedo planes and Zekes. Scramble the ready fighter!", Msg::Radio);
             } else {
                 spawnStrike(w, m, Nation::USN, Type::SBD, 6, 4, cv.pos - ijnDir * 26000.0f + V3{0, 4300, 0}, hdg, homeCv, 0.6f, 0.6f, -1, m.raid);
-                w.say("Amagumo: Enemy carrier bombers, bearing 120, 14 miles, high. All fighters launch!", Msg::Radio);
+                w.say("Amagumo: American carrier bombers, bearing 120, 14 miles, high. All fighters launch!", Msg::Radio);
             }
             m.objectiveText = "Protect the carrier, then land aboard";
         } else {
@@ -246,7 +246,7 @@ void setupMission(World& w, Mission& m, MissionType t, Type playerType, uint64_t
                 m.raid.push_back(spawnCap(w, enemy, nm, foe.pos + V3{std::cos(ang) * 4000, 0, std::sin(ang) * 4000}, ang + kPi / 2, torp ? 2000.0f + 500 * float(i) : 3200.0f + 300 * float(i), 0.6f));
             }
             m.objectiveText = torp ? "Torpedo the American carrier, then land aboard Amagumo" : "Hit the Japanese carrier, then land aboard Coral Strait";
-            w.say(torp ? "Amagumo strike leader: enemy carrier ahead, 12 miles. Attack in sequence. Let down now." : "Strike leader: enemy carrier 10 miles ahead. Bombers, stand by to push over.", Msg::Radio);
+            w.say(torp ? "Amagumo strike leader: American carrier ahead, 12 miles. Attack in sequence. Let down now." : "Strike leader: Japanese carrier 10 miles ahead. Bombers, stand by to push over.", Msg::Radio);
         }
         break;
     }
@@ -285,7 +285,7 @@ void updateMission(World& w, Mission& m, float dt) {
     for (int id : m.raid) { const Aircraft& a = w.ac(id); if (a.alive() && !w.doomed(a) && a.bombAboard && a.status == Status::Flying) storesLeft = true; }
     if (defending && !m.raidDone && !storesLeft && m.time > 30) {
         m.raidDone = true; cv.barrierUp = true;
-        w.say(side == Nation::USN ? "Fighter Direction: Raid is retiring. All Red planes, return to base and land." : "Amagumo: The enemy is retiring. All aircraft, return and land.", Msg::Radio);
+        w.say(side == Nation::USN ? "Fighter Direction: Raid is retiring. All Red planes, return to base and land." : "Amagumo: The American planes are retiring. All aircraft, return and land.", Msg::Radio);
     }
     // strike: our stores delivered
     if (m.type == MissionType::Sortie && !defending && !m.raidDone && !pl.bombAboard) {
@@ -337,11 +337,12 @@ std::string debrief(const World& w, const Mission& m) {
     const int us = int(pl.side), them = 1 - us;
     char buf[1400];
     std::snprintf(buf, sizeof buf,
-                  "%s\n\nAircraft: %s\nYour kills: %d\nEnemy aircraft destroyed: %d   Friendly aircraft lost: %d\n"
+                  "%s\n\nAircraft: %s\nYour kills: %d\n%s aircraft destroyed: %d   %s aircraft lost: %d\n"
                   "Bombs dropped: %d (hits on ships %d)   Torpedoes dropped: %d (hits %d)\n"
                   "%s: %d bomb hits, %d torpedo hits, %s\n%s: %d bomb hits, %d torpedo hits, %s\n"
                   "Landing: %s\nYour aircraft: %s\nFlight time %d:%02d",
-                  m.result.c_str(), pl.def->name, pl.kills, w.stats.losses[them], w.stats.losses[us],
+                  m.result.c_str(), pl.def->name, pl.kills, them == int(Nation::USN) ? "American" : "Japanese", w.stats.losses[them],
+                  us == int(Nation::USN) ? "American" : "Japanese", w.stats.losses[us],
                   w.stats.bombsDropped, w.stats.bombsHit, w.stats.torpedoesDropped, w.stats.torpedoHits,
                   home.name.c_str(), home.bombHits, home.torpedoHits, shipState(home), foe.name.c_str(), foe.bombHits, foe.torpedoHits, shipState(foe),
                   w.lso.lastGrade.empty() ? (m.landed ? "trapped" : "none") : w.lso.lastGrade.c_str(), pl.statusLine().c_str(), int(m.time) / 60, int(m.time) % 60);
