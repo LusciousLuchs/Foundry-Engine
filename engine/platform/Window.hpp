@@ -90,6 +90,7 @@ public:
     int currentMonitor() const;
     // clipboard / file drop
     static std::string clipboard();
+    static void showError(const char* title, const char* text);   // modal message box (UTF-8)
     static void setClipboard(const std::string& utf8);
     bool filesDropped() const { return !dropped_.empty(); }
     std::vector<std::string> takeDropped() { auto d = std::move(dropped_); dropped_.clear(); return d; }

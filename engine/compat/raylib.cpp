@@ -113,6 +113,12 @@ void InitWindow(int w, int h, const char* title) {
     if (!s.win.create(title, w, h)) { std::fprintf(stderr, "InitWindow: window creation failed\n"); std::exit(1); }
     if (!s.rend.init(s.win)) {
         std::fprintf(stderr, "InitWindow: no graphics API could start (tried Vulkan 1.3, Direct3D 12, Direct3D 11, OpenGL 3.3)\n");
+        s.win.destroy();
+        if (!std::getenv("FOUNDRY_NO_DIALOGS"))
+            platform::Window::showError(title ? title : "Foundry",
+                                        "The game couldn't start its graphics.\n\n"
+                                        "It needs a graphics card that supports Vulkan 1.3, Direct3D 12, Direct3D 11 or OpenGL 3.3. "
+                                        "Updating the graphics driver usually fixes this.");
         std::exit(1);
     }
     s.ready = true;

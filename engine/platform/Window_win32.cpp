@@ -284,6 +284,15 @@ int Window::currentMonitor() const {
 }
 
 // ---- clipboard ----
+void Window::showError(const char* title, const char* text) {
+    auto wide = [](const char* u) {
+        std::wstring w(size_t(MultiByteToWideChar(CP_UTF8, 0, u, -1, nullptr, 0)), L'\0');
+        if (!w.empty()) MultiByteToWideChar(CP_UTF8, 0, u, -1, w.data(), int(w.size()));
+        return w;
+    };
+    MessageBoxW(nullptr, wide(text).c_str(), wide(title).c_str(), MB_OK | MB_ICONERROR);
+}
+
 std::string Window::clipboard() {
     std::string out;
     if (!OpenClipboard(nullptr)) return out;
