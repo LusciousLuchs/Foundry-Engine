@@ -213,8 +213,10 @@ bool Renderer::createPipelineLayouts() {
 
 // ------------------------------------------------------------------------------------- pipelines
 VkPipeline Renderer::getPipeline(const Cmd& c) {
-    uint64_t key = uint64_t(c.kind) | uint64_t(c.topo) << 2 | uint64_t(c.st.blend) << 3 | uint64_t(c.st.depthTest) << 5 |
-                   uint64_t(c.st.depthWrite) << 6 | uint64_t(c.st.cullBack && (c.kind == kCustom || c.kind == kInst)) << 7 | uint64_t(c.pass != 0) << 40 | uint64_t(c.pass == 0 && ctx_.samples() > 1) << 41 | uint64_t(uint32_t(c.shader)) << 8;
+    // Bit fields: kind 0-3, topo 4, blend 5-6, depth test 7, depth write 8, cull 9, offscreen 10, MSAA 11, shader 12+.
+    uint64_t key = uint64_t(c.kind & 15) | uint64_t(c.topo) << 4 | uint64_t(c.st.blend) << 5 | uint64_t(c.st.depthTest) << 7 |
+                   uint64_t(c.st.depthWrite) << 8 | uint64_t(c.st.cullBack && (c.kind == kCustom || c.kind == kInst)) << 9 |
+                   uint64_t(c.pass != 0) << 10 | uint64_t(c.pass == 0 && ctx_.samples() > 1) << 11 | uint64_t(uint32_t(c.shader)) << 12;
     auto it = pipes_.find(key);
     if (it != pipes_.end()) return it->second;
     VkPipeline p = buildPipeline(c);

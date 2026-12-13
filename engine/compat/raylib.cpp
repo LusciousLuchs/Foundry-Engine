@@ -419,6 +419,18 @@ void DrawMesh(Mesh m, Material mat, Matrix t) {
     if (S().xformActive) t = MatrixMultiply(t, S().transform);   // rlMultMatrixf: the model transform comes after the per-draw one
     if (mat.shader.id != 0) { drawMeshCustom(m, mat, t); return; }
     Color tint = (mat.maps ? mat.maps[MATERIAL_MAP_ALBEDO].color : WHITE);
+    // Uploaded mesh with normals, untextured: draw the GPU copy (one instance) instead of transforming on the CPU.
+    // Same shading as below; culling stays off like the CPU path.
+    if (m.vaoId && m.normals && !(mat.maps && mat.maps[MATERIAL_MAP_ALBEDO].texture.id) && S().in3D) {
+        float xf[16];
+        toFloats(t, xf);
+        const uint8_t c[4] = {tint.r, tint.g, tint.b, tint.a};
+        const bool cull = S().rend.cullBack();
+        S().rend.setCullBack(false);
+        S().rend.drawMeshInstanced(int(m.vaoId), xf, c, 1);
+        S().rend.setCullBack(cull);
+        return;
+    }
     // Normal matrix = cofactors of the upper 3x3 (inverse-transpose up to scale).
     float a = t.m0, b = t.m4, c = t.m8, d = t.m1, e = t.m5, f = t.m9, g = t.m2, h = t.m6, i = t.m10;
     float nm[9] = {e * i - f * h, f * g - d * i, d * h - e * g,

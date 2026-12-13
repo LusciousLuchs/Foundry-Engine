@@ -84,6 +84,7 @@ public:
     void setDepthTest(bool on) { st_.depthTest = on; }
     void setDepthWrite(bool on) { st_.depthWrite = on; }
     void setCullBack(bool on) { st_.cullBack = on; }
+    bool cullBack() const { return st_.cullBack; }
     void setBlend(Blend b) { st_.blend = b; }
     void setScissor(bool on, int x, int y, int w, int h) { st_.scissorOn = on; st_.sc[0] = x; st_.sc[1] = y; st_.sc[2] = w; st_.sc[3] = h; }
     // Viewport in framebuffer rows of the current target (row 0 = top for the window, bottom for render targets).
