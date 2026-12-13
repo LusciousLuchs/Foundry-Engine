@@ -21,7 +21,8 @@ Options:
   - GPU instancing and camera-relative rendering for large worlds.
 - **Physics:** Jolt (double precision) with compounds, constraints, characters, vehicles, buoyancy and aerodynamics.
 - **Runtime:** job system (enkiTS), ECS (EnTT), Tracy-compatible profiling zones, voxel chunk streaming.
-- **Content:** glTF models with skins and animation, OBJ, textures, fonts.
+- **Content:** Blender `.blend` files load directly (converted through Blender and cached); glTF with skins and
+  animation, OBJ, textures, fonts.
 - **Audio:** raudio with 3D positional voices.
 - **Networking:** UDP with reliable/unreliable channels and fragmentation, a server-authoritative command channel,
   interest management and body replication.
@@ -52,3 +53,4 @@ Demos (Windows build):
 - `platformer_demo`: 2D.
 - `raylib_demo`
 - `rt_demo`: render targets.
+- `model_viewer`: opens any `.blend`, `.glb`, `.gltf` or `.obj` file.

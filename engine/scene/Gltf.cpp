@@ -2,6 +2,7 @@
 #include "../../third_party/cgltf/cgltf.h"
 #include "scene/Gltf.hpp"
 #include "scene/Animation.hpp"
+#include "scene/BlendImport.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -50,6 +51,11 @@ size_t GltfModel::triangleCount() const {
 }
 
 bool loadGltf(const std::string& path, GltfModel& out, std::string& error) {
+    if (isBlendPath(path)) {   // Blender file: export (or reuse the cached export) and load that
+        std::string glb;
+        if (!importBlend(path, glb, error)) return false;
+        return loadGltf(glb, out, error);
+    }
     out = GltfModel{};
     cgltf_options opt{};
     cgltf_data* data = nullptr;
@@ -258,7 +264,7 @@ void flattenGltf(const GltfModel& model, ObjMesh& out, float scale) {
 bool loadMeshFile(const std::string& path, ObjMesh& out, std::string& error) {
     std::string ext = std::filesystem::path(path).extension().string();
     for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
-    if (ext == ".glb" || ext == ".gltf") { GltfModel m; if (!loadGltf(path, m, error)) return false; flattenGltf(m, out); return true; }
+    if (ext == ".glb" || ext == ".gltf" || isBlendPath(path)) { GltfModel m; if (!loadGltf(path, m, error)) return false; flattenGltf(m, out); return true; }
     return loadObj(path, out, error);
 }
 

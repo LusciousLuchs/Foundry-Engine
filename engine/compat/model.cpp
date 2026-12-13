@@ -3,6 +3,7 @@
 #include "compat/raylib.hpp"
 #include "compat/internal.hpp"
 #include "scene/Animation.hpp"
+#include "scene/BlendImport.hpp"
 #include "scene/Gltf.hpp"
 #include "scene/Obj.hpp"
 #include <algorithm>
@@ -235,7 +236,7 @@ Model LoadModel(const char* fileName) {
     std::string path = fileName ? fileName : "", err;
     std::string ext = std::filesystem::path(path).extension().string();
     for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
-    if (ext == ".glb" || ext == ".gltf") {
+    if (ext == ".glb" || ext == ".gltf" || scene::isBlendPath(path)) {   // .blend: exported through Blender, cached
         auto g = std::make_shared<GltfModel>();
         if (!scene::loadGltf(path, *g, err)) { std::fprintf(stderr, "WARNING: MODEL: %s\n", err.c_str()); return Model{}; }
         return modelFromGltf(std::move(g), path);

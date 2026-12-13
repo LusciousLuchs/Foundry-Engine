@@ -3,3 +3,4 @@ build/
 compile_commands.json
 build-win/
 FoundryTest-windows.zip
+.foundry_import/

@@ -83,7 +83,7 @@ bool loadGltf(const std::string& path, GltfModel& out, std::string& error);
 // Every mesh instance transformed by its node's world matrix, as one triangle soup (flat shading if no normals).
 // `scale` multiplies positions (e.g. 0.001 for a file in millimetres).
 void flattenGltf(const GltfModel& model, ObjMesh& out, float scale = 1.0f);
-// Convenience: load .obj, .glb or .gltf into an ObjMesh.
+// Convenience: load .obj, .glb, .gltf or .blend (see BlendImport.hpp) into an ObjMesh.
 bool loadMeshFile(const std::string& path, ObjMesh& out, std::string& error);
 
 } // namespace foundry::scene

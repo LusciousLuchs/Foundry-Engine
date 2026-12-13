@@ -18,6 +18,7 @@ where each item stands in Foundry, with the place to look.
 | Water, sky, atmosphere | done: water material, procedural sky, distance + height fog | `SetMaterialWater`, `SetSky`, `SetFog` |
 | Skinned meshes | done (CPU skinning) | `engine/scene/Animation.hpp`, `LoadModel` |
 | glTF with skins and animation (cgltf) | done | `engine/scene/Gltf.hpp`, `figure_demo` |
+| Models made in Blender | `.blend` loads directly (`bricks.blend#brick_2x4`); Blender runs headless and the export is cached | `engine/scene/BlendImport.hpp`, `model_viewer` |
 | Jolt, double precision | done | `engine/physics/JoltWorld.hpp` |
 | Compound colliders, constraints | done: fixed, point, hinge, slider, distance with limits and motors | `JoltWorld` |
 | Wheels | done: wheeled vehicles with engine, gearbox, differentials | `addVehicle`, `vehicle_demo` |

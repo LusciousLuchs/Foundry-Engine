@@ -196,7 +196,7 @@ std::vector<std::string> listAssets(const std::string& dir) {
         if (!e.is_regular_file(ec)) continue;
         std::string ext = e.path().extension().string();
         for (auto& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
-        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga" || ext == ".obj")
+        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga" || ext == ".obj" || ext == ".glb" || ext == ".gltf" || ext == ".blend")
             out.push_back(e.path().lexically_relative(dir).generic_string());
         if (out.size() > 200) break;
     }

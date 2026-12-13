@@ -52,6 +52,23 @@ animations (linear, step, cubic spline). The compat layer offers raylib's `LoadM
 `SetModelNodeRotation`, ...) and to blend animations by time (`UpdateModelAnimationTime(model, anim, seconds, weight)`).
 Rigid parts are drawn per node; skinned meshes are skinned on the CPU. Demo: `figure_demo`.
 
+### Blender files (`engine/scene/BlendImport.hpp`)
+`.blend` files load directly wherever a model can: `LoadModel("art/figures/figures.blend#A_jointed")`, scene files
+(`mesh file=bricks.blend#brick_2x4`), the editor's asset list, `loadGltf`. As in Unity, Foundry does not parse .blend
+itself: it runs Blender in the background to export glTF, with modifiers applied (Geometry Nodes included) and
+armatures, skins and actions kept. It caches the result in `.foundry_import/` next to the .blend and re-exports only when
+the .blend changes, so after the first open (about 0.5 s per part) loading costs the same as a .glb.
+- `file.blend` exports every visible object. `file.blend#Name` exports one object and its children, or a collection,
+  with the object's origin as the model origin.
+- Units are Blender's, as with Blender's own glTF export.
+- Blender 4.2 LTS or newer is found through `FOUNDRY_BLENDER`, `PATH`, or the standard install folders
+  (`C:\Program Files\Blender Foundation\Blender x.y`, Steam). If Blender is missing, an earlier cached import is still used.
+- Add `.foundry_import/` to a game repository's `.gitignore`.
+
+`model_viewer <file>[#Part]` opens any .blend/.glb/.gltf/.obj with orbit, animation playback and live reload (R).
+`tests/blend_tests.cpp` round-trips a rigged, animated test file (`tests/data/make_skinned_blend.py`) and checks that
+parts imported from Polybrick's `bricks.blend` and `figures.blend` match its exported .glb files.
+
 ## 3D audio (`engine/compat/audio3d.hpp`, `engine/audio/Spatial.hpp`)
 raylib's audio (raudio, vendored in `third_party/raudio`) plus positional voices: `SetAudioListenerCamera(cam)`,
 `PlaySound3D(sound, pos)` or `PlaySound3DEx` with `Sound3DSettings`, `SetVoice3DPosition`, `UpdateAudio3D()` once a frame. Distance models

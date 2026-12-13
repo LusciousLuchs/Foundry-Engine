@@ -17,15 +17,18 @@ cmake --build "$BUILD" -j"$(nproc)"
 EXES="foundry_tests game2d_tests scene_tests physics_tests net_tests net_world_tests jolt_tests jobs_ecs_tests voxel_tests
       audio_tests gltf_tests brick_tests anim_tests module_tests m0_bench triangle compat_tests audio3d_tests raylib_demo
       lighting_demo vehicle_demo figure_demo brick_demo brick_physics voxel_demo platformer_demo rt_demo foundry_editor
-      bench_drawmesh net_demo"
+      bench_drawmesh net_demo blend_tests model_viewer"
 for e in $EXES; do cp "$BUILD/$e.exe" "$P/build/"; done
 cp "$BUILD/spinner_module.dll" "$P/build/"
 cp "$BUILD/spinner_module.dll" "$P/build/modules/"
 cp -r assets scenes models "$P/"
+mkdir -p "$P/testdata" && cp tests/data/skinned.blend "$P/testdata/"
 if [ -n "$POLY" ]; then
   mkdir -p "$P/polybrick/art/bricks" "$P/polybrick/art/figures"
   cp -r "$POLY/art/bricks/export" "$P/polybrick/art/bricks/"
   cp -r "$POLY/art/figures/export" "$P/polybrick/art/figures/"
+  cp "$POLY/art/bricks/bricks.blend" "$P/polybrick/art/bricks/"
+  cp "$POLY/art/figures/figures.blend" "$P/polybrick/art/figures/"
 fi
 
 crlf() { sed 's/$/\r/' > "$1"; }
@@ -65,6 +68,14 @@ if exist %BRICKS% (
   build\anim_tests.exe %FIGURES%\A_jointed.glb >> %R% 2>&1
   call echo exit code: %%ERRORLEVEL%% >> %R%
 )
+
+echo --- blend_tests (imports .blend files through Blender; skipped if Blender is not installed) >> %R%
+if exist polybrick\art\bricks\bricks.blend (
+  build\blend_tests.exe testdata polybrick\art >> %R% 2>&1
+) else (
+  build\blend_tests.exe testdata >> %R% 2>&1
+)
+call echo exit code: %%ERRORLEVEL%% >> %R%
 
 echo [2/7] Polybrick M0 CPU benchmark (100k bricks + 200 bodies, ~20 seconds)...
 echo --- m0_bench >> %R%
@@ -112,6 +123,10 @@ if exist %BRICKS% (
   echo --- brick_physics >> %R%
   build\brick_physics.exe %BRICKS% --frames 400 --screenshot results\brick_physics.png >> %R% 2>&1
   call echo exit code: %%ERRORLEVEL%% >> %R%
+  echo --- model_viewer .blend >> %R%
+  build\model_viewer.exe polybrick\art\figures\figures.blend#A_jointed --frames 120 --screenshot results\blend_figure.png >> %R% 2>&1
+  call echo exit code: %%ERRORLEVEL%% >> %R%
+  build\model_viewer.exe testdata\skinned.blend --frames 120 --screenshot results\blend_skinned.png >> %R% 2>&1
   echo --- brick_demo M0 100k bricks >> %R%
   build\brick_demo.exe %BRICKS% --grid 300 --frames 300 --screenshot results\bricks_100k.png >> %R% 2>&1
   call echo exit code: %%ERRORLEVEL%% >> %R%
@@ -172,6 +187,18 @@ build\lighting_demo.exe
 build\lighting_demo.exe --night --view 2
 pause
 EOF
+crlf "$P/OPEN_MODEL.bat" <<'EOF'
+@echo off
+cd /d "%~dp0"
+rem Drag a .blend, .glb, .gltf or .obj file onto this .bat to view it. .blend files need Blender installed (4.2 LTS or
+rem newer); the first open converts and caches, later opens are instant. Name one object with file.blend#Object.
+if "%~1"=="" (
+  build\model_viewer.exe polybrick\art\figures\figures.blend#A_jointed
+) else (
+  build\model_viewer.exe "%~1"
+)
+pause
+EOF
 crlf "$P/INTERACTIVE_vehicles.bat" <<'EOF'
 @echo off
 cd /d "%~dp0"
@@ -203,6 +230,8 @@ New in this pack:
 - Jolt physics with vehicles, buoyancy and aerodynamics (jolt_tests, vehicle_demo); jobs and ECS (jobs_ecs_tests).
 - Polybrick's milestone M0 benchmark (m0_bench) and the brick kit at 100k bricks (brick_demo --grid 300).
 - glTF figures with skinning (figure_demo, anim_tests), voxels (voxel_demo, voxel_tests), 3D sound (audio3d_tests).
+- Blender files load directly: drag a .blend (or .glb/.obj) onto OPEN_MODEL.bat. Needs Blender 4.2+ installed;
+  blend_tests checks the import and is skipped without Blender.
 - net_tests and net_world_tests use real UDP on localhost; Windows Firewall may ask: allow or cancel, either is fine.
 The screenshots of the demos show an FPS counter: that number is the most useful thing to see.
 EOF
