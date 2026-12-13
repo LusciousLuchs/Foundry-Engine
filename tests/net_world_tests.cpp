@@ -159,6 +159,14 @@ int main() {
         g.removeViewer(2);
         CHECK(g.cellCount(2) == 0 && g.clientsInterestedIn(CellKey{100, 0}).empty());
     }
+    // ---- 64-bit serialization ----
+    {
+        Writer w; w.f64(16000.123456789); w.i64(-1234567890123LL); w.u64(~0ull); uint8_t raw[3] = {7, 8, 9}; w.bytes(raw, 3);
+        Reader r(w.data);
+        CHECK(r.f64() == 16000.123456789 && r.i64() == -1234567890123LL && r.u64() == ~0ull);
+        const uint8_t* p = r.bytes(3);
+        CHECK(p && p[2] == 9 && r.ok() && r.left() == 0 && !r.bytes(1) && !r.ok());
+    }
     if (failures) { std::printf("%d net world test(s) failed\n", failures); return 1; }
     std::printf("net world tests passed\n");
     return 0;

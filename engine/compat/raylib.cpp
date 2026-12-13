@@ -298,13 +298,7 @@ static void beginMode3D(Camera3D cam, bool overlay) {
     State& s = S();
     const float tw = float(s.rend.targetWidth()), th = float(s.rend.targetHeight());
     float aspect = th > 0 ? tw / th : 1.0f;
-    Matrix proj;
-    if (cam.projection == CAMERA_PERSPECTIVE) {
-        proj = MatrixPerspective(cam.fovy * DEG2RAD, aspect, 0.01, 1000.0);
-    } else {
-        double top = cam.fovy / 2.0, right = top * aspect;
-        proj = MatrixOrtho(-right, right, -top, top, 0.01, 1000.0);
-    }
+    Matrix proj = GetCameraProjection(cam, aspect);
     Matrix view = MatrixLookAt(cam.position, cam.target, cam.up);
     s.view = view; s.proj = proj; s.in3D = true;
     s.stack.clear(); s.xformActive = false; s.transform = MatrixIdentity(); s.rlMode = RL_MODELVIEW;

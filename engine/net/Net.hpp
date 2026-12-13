@@ -43,6 +43,10 @@ public:
     void u16(uint16_t v) { u8(uint8_t(v)); u8(uint8_t(v >> 8)); }
     void u32(uint32_t v) { u16(uint16_t(v)); u16(uint16_t(v >> 16)); }
     void f32(float v) { uint32_t b; std::memcpy(&b, &v, 4); u32(b); }
+    void u64(uint64_t v) { u32(uint32_t(v)); u32(uint32_t(v >> 32)); }
+    void i64(int64_t v) { u64(uint64_t(v)); }
+    void f64(double v) { uint64_t b; std::memcpy(&b, &v, 8); u64(b); }   // world positions (large worlds)
+    void bytes(const uint8_t* p, size_t n) { data.insert(data.end(), p, p + n); }
     void str(const std::string& s) { u16(uint16_t(s.size() > 65535 ? 65535 : s.size())); data.insert(data.end(), s.begin(), s.begin() + long(s.size() > 65535 ? 65535 : s.size())); }
 };
 class Reader {
@@ -55,6 +59,10 @@ public:
     uint16_t u16() { uint16_t a = u8(); return uint16_t(a | (uint16_t(u8()) << 8)); }
     uint32_t u32() { uint32_t a = u16(); return a | (uint32_t(u16()) << 16); }
     float f32() { uint32_t b = u32(); float v; std::memcpy(&v, &b, 4); return v; }
+    uint64_t u64() { uint64_t a = u32(); return a | (uint64_t(u32()) << 32); }
+    int64_t i64() { return int64_t(u64()); }
+    double f64() { uint64_t b = u64(); double v; std::memcpy(&v, &b, 8); return v; }
+    const uint8_t* bytes(size_t n) { if (i_ + n > n_) { ok_ = false; return nullptr; } const uint8_t* p = p_ + i_; i_ += n; return p; }
     std::string str() { uint16_t l = u16(); if (i_ + l > n_) { ok_ = false; return {}; } std::string s(reinterpret_cast<const char*>(p_ + i_), l); i_ += l; return s; }
 private:
     const uint8_t* p_; size_t n_; size_t i_ = 0; bool ok_ = true;

@@ -167,10 +167,17 @@ inline bool CheckCollisionPointRec(Vector2 p, Rectangle r) {
 struct Ray { Vector3 position, direction; };
 struct RayCollision { bool hit; float distance; Vector3 point, normal; };
 
+// Foundry extension: the clip planes BeginMode3D and the picking helpers use (raylib's fixed values by default).
+// Large worlds want a longer far plane; keep near as large as the game allows (depth is 32-bit float).
+struct ClipPlanes { double nearPlane = 0.01, farPlane = 1000.0; };
+inline ClipPlanes& CurrentClipPlanes() { static ClipPlanes planes; return planes; }
+inline void SetClipPlanes(double nearPlane, double farPlane) { CurrentClipPlanes() = {nearPlane, farPlane}; }
+
 inline Matrix GetCameraProjection(Camera3D cam, float aspect) {
-    if (cam.projection == CAMERA_PERSPECTIVE) return MatrixPerspective(cam.fovy * DEG2RAD, aspect, 0.01, 1000.0);
+    const ClipPlanes& cp = CurrentClipPlanes();
+    if (cam.projection == CAMERA_PERSPECTIVE) return MatrixPerspective(cam.fovy * DEG2RAD, aspect, cp.nearPlane, cp.farPlane);
     double top = cam.fovy / 2.0, right = top * aspect;
-    return MatrixOrtho(-right, right, -top, top, 0.01, 1000.0);
+    return MatrixOrtho(-right, right, -top, top, cp.nearPlane, cp.farPlane);
 }
 inline Ray GetScreenToWorldRayEx(Vector2 pos, Camera3D cam, int width, int height) {
     float x = 2.0f * pos.x / float(width) - 1.0f, y = 1.0f - 2.0f * pos.y / float(height);

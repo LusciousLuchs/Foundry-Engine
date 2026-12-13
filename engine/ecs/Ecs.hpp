@@ -12,6 +12,7 @@
 //   gatherInstances(reg, cameraOrigin, batches);   // camera-relative matrices grouped by mesh, for drawMeshInstanced
 //
 // Everything is plain EnTT, so games add their own components and views freely.
+#include "core/LargeWorld.hpp"
 #include "physics/JoltWorld.hpp"
 #include <entt/entt.hpp>
 #include <cstdint>
@@ -110,11 +111,9 @@ struct InstanceBatch {
 
 // Column-major model matrix relative to `origin` (camera-relative rendering keeps float precision far from (0,0,0)).
 inline void modelMatrix(const Transform& t, DV3 origin, float out[16]) {
-    V3 x = t.rotation.rotate({t.scale.x, 0, 0}), y = t.rotation.rotate({0, t.scale.y, 0}), z = t.rotation.rotate({0, 0, t.scale.z});
-    out[0] = x.x; out[1] = x.y; out[2] = x.z; out[3] = 0;
-    out[4] = y.x; out[5] = y.y; out[6] = y.z; out[7] = 0;
-    out[8] = z.x; out[9] = z.y; out[10] = z.z; out[11] = 0;
-    out[12] = float(t.position.x - origin.x); out[13] = float(t.position.y - origin.y); out[14] = float(t.position.z - origin.z); out[15] = 1;
+    RenderOrigin ro;
+    ro.origin = origin;
+    ro.model(t.position, t.rotation, t.scale, out);
 }
 
 // Groups visible Renderables by mesh. `batches` is reused between frames (cleared, capacity kept).

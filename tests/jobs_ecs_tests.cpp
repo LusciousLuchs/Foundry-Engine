@@ -113,6 +113,26 @@ int main() {
         CHECK(all);
         world.releaseShape(cube); world.releaseShape(g.shape);
     }
+    // ---- large worlds: camera-relative matrices keep sub-millimetre precision 16 km out ----
+    {
+        RenderOrigin ro;
+        const physics::DV3 cam{16000.1234, 52.5, -15999.8765};
+        CHECK(ro.update(cam) && !ro.update(cam));
+        float m[16];
+        ro.model({16000.1239, 53.0, -15999.8760}, physics::Quat{}, {1, 1, 1}, m);
+        CHECK(std::fabs(m[12] - 0.0005f) < 1e-6f && std::fabs(m[13] - 0.5f) < 1e-6f && std::fabs(m[14] - 0.0005f) < 1e-6f);
+        const float naive = float(16000.1239) - float(16000.1234);   // what an absolute float position would give
+        CHECK(std::fabs(naive - 0.0005f) > 1e-4f);
+        physics::DV3 back = ro.toWorld(ro.toLocal({16010.25, 0, -16000.5}));
+        CHECK(std::fabs(back.x - 16010.25) < 1e-6 && std::fabs(back.z + 16000.5) < 1e-6);
+        // snapped origin moves only across grid cells
+        RenderOrigin snapped; snapped.rebaseGrid = 1000;
+        CHECK(snapped.update({16400, 0, 0}) && snapped.origin.x == 16000);
+        CHECK(!snapped.update({16450, 0, 0}) && snapped.update({16600, 0, 0}) && snapped.origin.x == 17000);
+        // rotation + scale columns
+        ro.model(cam, physics::Quat::axisAngle({0, 1, 0}, 1.5707963f), {2, 1, 1}, m);
+        CHECK(std::fabs(m[0]) < 1e-6f && std::fabs(m[2] + 2.0f) < 1e-5f && m[12] == 0.0f);
+    }
     if (failures) { std::printf("%d jobs/ecs test(s) failed\n", failures); return 1; }
     std::printf("jobs/ecs tests passed\n");
     return 0;

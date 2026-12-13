@@ -79,6 +79,7 @@ int main(int argc, char** argv) {
     const bool automatic = maxFrames > 0;
     InitWindow(1280, 720, "Foundry - voxel terrain");
     SetTargetFPS(60);
+    SetClipPlanes(0.05, 2500.0);   // long view distance; rendering is camera-relative (see core/LargeWorld.hpp)
 
     foundry::jobs::JobSystem js;
     vx::VoxelWorldConfig cfg;   // Polybrick: 64 x 64 stud chunks, sections 64 plates tall
