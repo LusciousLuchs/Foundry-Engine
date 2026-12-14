@@ -111,7 +111,8 @@ Title tie-in: *Boots* = movement/fatigue, *Beans* = food/supply, *Bullets* = amm
 ## 7. Technology
 - **Engine:** Foundry Engine (this repo): C++, Vulkan 1.3, Windows x64 (runs on Linux via Wine/Proton), raylib-style compat API,
   Dear ImGui, scene files (`.fscene`), headless `fscene` command-line editor.
-- **Game layout** (new repo or `games/bbb/`): 
+- **Decision:** build on Foundry Engine (confirmed by the concept owner); the game lives in `games/bbb/` in this repo.
+- **Game layout** (`games/bbb/`): 
   ```
   src/core/     rules engine: grid, units, orders, resolution, AI  (no rendering; unit-testable)
   src/app/      state machine: menu, tent, resolution, after-action, save/load
@@ -145,7 +146,7 @@ attached (or the updater/installer directories pasted) to confirm module boundar
 | M0 | Project scaffold on Foundry + installer/updater ported | Installs, launches an empty window, self-updates |
 | M1 | Rules prototype (text mode / debug draw) | One squad type vs scripted enemy, orders + resolution deterministic, unit tests |
 | M2 | Tent hub + map table | Walk-free tent UI, 3D terrain table, selectable units, order entry |
-| M2b | Radio and cipher desk | Real encryption/decryption library (unit-tested), intercepts generated, daily key system, 3 cipher types, partial results usable |
+| M2b | Radio and cipher desk (core library **done**: `games/bbb/src/core/{Crypto,Intel}`, `bbb_tests`) | Real encryption/decryption library (unit-tested), intercepts generated, daily key system, 3 cipher types, partial results usable |
 | M2c | Cryptography tutorial | Full guided tutorial plays start to finish and is replayable from the Training Manual |
 | M3 | Prediction system | Predictions/certainty scored in after-action; penalties/bonuses work |
 | M4 | Battlefield resolution view | Animated playback of a turn |
