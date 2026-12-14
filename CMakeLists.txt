@@ -102,11 +102,14 @@ if(WIN32)
   endif()
 endif()
 
+if(FOUNDRY_BUILD_TESTS)
+  enable_testing()
+endif()
+
 # Game: Boots, Beans, and Bullets (its rules/crypto core builds natively)
 add_subdirectory(games/bbb)
 
 if(FOUNDRY_BUILD_TESTS)
-  enable_testing()
   add_executable(foundry_tests tests/main.cpp)
   target_link_libraries(foundry_tests PRIVATE foundry_core foundry_rhi)
   add_test(NAME foundry_tests COMMAND foundry_tests)
