@@ -11,7 +11,8 @@ namespace foundry::scene {
 bool loadObj(const std::string& path, ObjMesh& out, std::string& error) {
     std::ifstream f(path);
     if (!f) { error = "cannot open " + path; return false; }
-    std::vector<float> v, vn;
+    std::vector<float> v, vn, vc;   // vc: a colour per position, white where the file gives none
+    bool anyColor = false;
     out = ObjMesh{};
     std::string line;
     int lineNo = 0;
@@ -26,7 +27,15 @@ bool loadObj(const std::string& path, ObjMesh& out, std::string& error) {
         ++lineNo;
         std::istringstream ss(line);
         std::string tag; ss >> tag;
-        if (tag == "v") { float x, y, z; if (ss >> x >> y >> z) { v.insert(v.end(), {x, y, z}); } }
+        if (tag == "v") {
+            float x, y, z;
+            if (ss >> x >> y >> z) {
+                v.insert(v.end(), {x, y, z});
+                float r, g, b;
+                if (ss >> r >> g >> b) { vc.insert(vc.end(), {r, g, b}); anyColor = true; }
+                else vc.insert(vc.end(), {1.0f, 1.0f, 1.0f});
+            }
+        }
         else if (tag == "vn") { float x, y, z; if (ss >> x >> y >> z) { vn.insert(vn.end(), {x, y, z}); } }
         else if (tag == "f") {
             struct Corner { long p, n; };
@@ -54,6 +63,8 @@ bool loadObj(const std::string& path, ObjMesh& out, std::string& error) {
                 if (l > 0) for (float& x : fn) x /= l;
                 for (int k = 0; k < 3; ++k) {
                     out.positions.insert(out.positions.end(), {p[k][0], p[k][1], p[k][2]});
+                    const size_t ci = size_t(c[k].p) * 3;
+                    out.colors.insert(out.colors.end(), {vc[ci], vc[ci + 1], vc[ci + 2]});
                     if (c[k].n >= 0) out.normals.insert(out.normals.end(), {vn[size_t(c[k].n) * 3], vn[size_t(c[k].n) * 3 + 1], vn[size_t(c[k].n) * 3 + 2]});
                     else out.normals.insert(out.normals.end(), {fn[0], fn[1], fn[2]});
                 }
@@ -61,6 +72,7 @@ bool loadObj(const std::string& path, ObjMesh& out, std::string& error) {
         }
     }
     if (out.positions.empty()) { error = path + ": no faces found"; return false; }
+    if (!anyColor) out.colors.clear();
     for (int j = 0; j < 3; ++j) { out.lo[j] = 1e30f; out.hi[j] = -1e30f; }
     for (size_t i = 0; i < out.positions.size(); i += 3)
         for (int j = 0; j < 3; ++j) { out.lo[j] = std::min(out.lo[j], out.positions[i + size_t(j)]); out.hi[j] = std::max(out.hi[j], out.positions[i + size_t(j)]); }

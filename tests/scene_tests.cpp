@@ -103,6 +103,19 @@ int main() {
         Scene back; CHECK(back.load("models/_roundtrip_tmp.fscene", se) && back.entities.size() == 2 && back.entities[0].file == "torus.obj");
         CHECK(back.pick({{0.7f, 5, 0}, {0, -1, 0}}, t) == 0);   // meshes resolve relative to the scene file
         std::remove("models/_roundtrip_tmp.fscene");
+        CHECK(m.model("pyramid.obj")->colors.empty());          // no colours in the file: none in the mesh
+    }
+    {   // vertex colours ("v x y z r g b"): one per corner; a vertex without one is white
+        const char* path = "models/_colors_tmp.obj";
+        if (FILE* f = std::fopen(path, "w")) {
+            std::fputs("v 0 0 0 0.25 0.5 0.75\nv 1 0 0\nv 0 1 0 1 0 0\nf 1 2 3\n", f);
+            std::fclose(f);
+        }
+        ObjMesh o;
+        std::string e;
+        CHECK(loadObj(path, o, e) && o.triangleCount() == 1 && o.colors.size() == 9);
+        CHECK(o.colors.size() == 9 && o.colors[0] == 0.25f && o.colors[2] == 0.75f && o.colors[3] == 1.0f && o.colors[7] == 0.0f);
+        std::remove(path);
     }
     std::printf(failures ? "%d failure(s)\n" : "scene tests passed\n", failures);
     return failures;
