@@ -131,6 +131,10 @@ public:
     // own vertex positions times the draw's model matrix). Built-in lit geometry always does.
     void setShadowCasting(bool on) { casting_ = on; }
     bool shadowCasting() const { return casting_; }
+    // While on, custom draws go only into the shadow map: for things out of the camera's view whose shadows fall
+    // into it. A draw that can't cast (casting off, lines, no depth write, a render target) is then drawn nowhere.
+    void setShadowOnly(bool on) { shadowOnly_ = on; }
+    bool shadowOnly() const { return shadowOnly_; }
 
     void setVsync(bool on) { if (be_) be_->setVsync(on); }
     void setMsaa(bool on) { if (be_) be_->setMsaa(on); }   // 4x multisampling of the window pass (render targets stay single-sampled)
@@ -164,6 +168,7 @@ private:
     State drawState() const;
     uint32_t snapshotUniforms(int shader, const StdUniforms& u);
     void updateShadow();          // the sun's view of the scene, from its direction and the shadowed sphere
+    bool castable(Topo topo) const;
     int32_t addCaster(const StdUniforms& u, Topo topo);
     void writeShot(const std::string& path, const std::vector<uint8_t>& px, uint32_t w, uint32_t h);
     int newTextureSlot();
@@ -188,7 +193,8 @@ private:
     std::string shotPath_;
     ImageWriter writer_;
 
-    bool shadowOn_ = true, casting_ = false;
+    bool shadowOn_ = true, casting_ = false, shadowOnly_ = false;
+    static constexpr uint8_t kShadowOnlyPass = 0xFF;   // no pass draws it; the shadow pass draws every caster
     float shadowC_[3] = {0, 0, 0};
     float shadowR_ = 16.0f;
     LightsBlock lights_{};

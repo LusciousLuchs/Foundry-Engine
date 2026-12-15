@@ -364,11 +364,12 @@ uint32_t Renderer::snapshotUniforms(int shader, const StdUniforms& u) {
 void Renderer::drawCustom(int shader, const Vertex* v, uint32_t n, Topo topo, const StdUniforms& u, int texture) {
     if (!inFrame_ || shader < 1 || size_t(shader) > shaders_.size() || !shaders_[size_t(shader - 1)].src || n == 0) return;
     if (nVerts_ + n > maxVerts_) { dropped_ += n; return; }
+    if (shadowOnly_ && !castable(topo)) return;   // drawn nowhere
     uint32_t off = snapshotUniforms(shader, u);
     if (off == ~0u) { dropped_ += n; return; }
     std::memcpy(verts_ + nVerts_, v, size_t(n) * sizeof(Vertex));
     Cmd c{}; c.kind = kCustom; c.topo = topo; c.st = st_; c.shader = shader; c.texture = texture > 0 ? texture : 1;
-    c.first = nVerts_; c.count = n; c.uboOffset = off; c.pass = uint8_t(curPass_);
+    c.first = nVerts_; c.count = n; c.uboOffset = off; c.pass = shadowOnly_ ? kShadowOnlyPass : uint8_t(curPass_);
     c.caster = addCaster(u, topo);
     nVerts_ += n;
     cmds_.push_back(c);
@@ -456,11 +457,12 @@ void Renderer::drawCustomMesh(int shader, int mesh, Topo topo, const StdUniforms
     if (!inFrame_ || shader < 1 || size_t(shader) > shaders_.size() || !shaders_[size_t(shader - 1)].src) return;
     if (mesh < 1 || size_t(mesh) > meshes_.size() || !meshes_[size_t(mesh - 1)].used) return;
     GpuMesh& m = meshes_[size_t(mesh - 1)];
+    if (shadowOnly_ && !castable(topo)) return;   // drawn nowhere
     if (m.dynamic && m.dirty) { be_->updateMesh(mesh, m.cpu.data(), uint32_t(m.cpu.size())); m.dirty = false; }
     uint32_t off = snapshotUniforms(shader, u);
     if (off == ~0u) { dropped_ += m.count; return; }
     Cmd c{}; c.kind = kCustom; c.topo = topo; c.st = st_; c.shader = shader; c.texture = texture > 0 ? texture : 1;
-    c.mesh = mesh; c.first = 0; c.count = m.count; c.uboOffset = off; c.pass = uint8_t(curPass_);
+    c.mesh = mesh; c.first = 0; c.count = m.count; c.uboOffset = off; c.pass = shadowOnly_ ? kShadowOnlyPass : uint8_t(curPass_);
     c.caster = addCaster(u, topo);
     cmds_.push_back(c);
 }
@@ -519,8 +521,12 @@ void Renderer::updateShadow() {
     std::memcpy(shadowTex_, t.v, 64);
 }
 
+bool Renderer::castable(Topo topo) const {
+    return casting_ && shadowOn_ && topo == Topo::Triangles && curPass_ == 0 && st_.depthWrite;
+}
+
 int32_t Renderer::addCaster(const StdUniforms& u, Topo topo) {
-    if (!casting_ || !shadowOn_ || topo != Topo::Triangles || curPass_ != 0 || !st_.depthWrite) return -1;
+    if (!castable(topo)) return -1;
     std::array<float, 16> m;
     std::memcpy(m.data(), u.model, 64);
     casterModels_.push_back(m);

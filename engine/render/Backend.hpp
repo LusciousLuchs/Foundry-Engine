@@ -44,7 +44,7 @@ struct DrawCmd {
     DrawKind kind; Topo topo; DrawState st;
     bool overlay = false;
     int shader = 0, segment = -1, texture = 0, mesh = 0;
-    uint8_t pass = 0;                // 0 = window, k > 0 = passes[k]
+    uint8_t pass = 0;                // 0 = window, k > 0 = passes[k], 0xFF = the shadow map only (a caster)
     uint32_t first = 0, count = 0, uboOffset = 0;
     int32_t caster = -1;             // custom draws that cast sun shadows: index into FrameInput::casters
 };
