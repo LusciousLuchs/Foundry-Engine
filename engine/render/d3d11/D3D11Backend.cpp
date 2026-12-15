@@ -484,7 +484,7 @@ void D3D11Backend::endFrame(const FrameInput& in) {
     // ---- sun shadow map ----
     c->OMSetRenderTargets(0, nullptr, shadowDsv_.get());
     c->ClearDepthStencilView(shadowDsv_.get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
-    if (in.shadowOn && in.nVerts) {
+    if (in.shadowOn && (in.nVerts || (in.casters && !in.casters->empty()))) {
         D3D11_VIEWPORT svp{0, 0, float(kShadowRes), float(kShadowRes), 0, 1};
         D3D11_RECT ssc{0, 0, LONG(kShadowRes), LONG(kShadowRes)};
         c->RSSetViewports(1, &svp);
@@ -502,6 +502,18 @@ void D3D11Backend::endFrame(const FrameInput& in) {
         for (const DrawCmd& d : in.cmds)   // only opaque built-in lit geometry casts shadows
             if (d.pass == 0 && d.kind == kLit && d.topo == Topo::Triangles && d.st.depthTest && d.st.depthWrite && !d.overlay)
                 c->Draw(d.count, d.first);
+        ID3D11Buffer* cur = vb_.get();
+        for (const DrawCmd& d : in.cmds) {   // custom draws flagged as casters, each with its own light x model
+            if (d.caster < 0 || !in.casters || size_t(d.caster) >= in.casters->size()) continue;
+            ID3D11Buffer* want = vb_.get();
+            if (d.mesh) {
+                if (size_t(d.mesh) > meshes_.size() || !meshes_[size_t(d.mesh - 1)].used || !meshes_[size_t(d.mesh - 1)].buf) continue;
+                want = meshes_[size_t(d.mesh - 1)].buf.get();
+            }
+            if (want != cur) { c->IASetVertexBuffers(0, 1, &want, &stride, &zero); cur = want; }
+            upload(cbShadow_.get(), (*in.casters)[size_t(d.caster)].data(), 64);
+            c->Draw(d.count, d.first);
+        }
     }
 
     // ---- passes ----
@@ -579,6 +591,9 @@ void D3D11Backend::endFrame(const FrameInput& in) {
                 if (lastKind != kCustom) {
                     ID3D11Buffer* cb = cbCustom_.get();
                     c->VSSetConstantBuffers(0, 1, &cb); c->PSSetConstantBuffers(0, 1, &cb);
+                    ID3D11ShaderResourceView* ssrv = shadowSrv_.get();   // sun shadow map at t1/s1
+                    ID3D11SamplerState* ssmp = shadowSampler_.get();
+                    c->PSSetShaderResources(1, 1, &ssrv); c->PSSetSamplers(1, 1, &ssmp);
                     lastSeg = -2; lastTex = -1;
                 }
                 if (d.uboOffset != lastUbo) { upload(cbCustom_.get(), ubo_.data() + d.uboOffset, std::max<uint32_t>(p.block, 16)); lastUbo = d.uboOffset; }

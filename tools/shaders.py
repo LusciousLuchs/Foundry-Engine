@@ -13,6 +13,7 @@ LoadShaderFromMemory(vs, fs) call finds its precompiled equivalent with no code 
 Translation rules (raylib GLSL 330 -> Vulkan GLSL 450):
   * loose `uniform` declarations -> one std140 block (set 0, binding 0); names stay global
   * sampler2D textureN          -> set 1, binding N
+  * sampler2DShadow shadowMap   -> set 2, binding 1 (the engine's sun shadow map; see Backend.hpp)
   * in/out varyings             -> explicit locations; vertex attributes use raylib's locations
   * gl_FragCoord                -> y flipped back to GL's bottom-left origin (via a `_screen` uniform)
 """
@@ -78,7 +79,7 @@ INOUT_ANY = re.compile(r'\b(in|out)\s+(float|vec[234]|ivec[234]|int|mat4)\s+(\w+
 
 def collect_uniforms(text, acc):
     for typ, name, n in UNI.findall(text):
-        if typ == "sampler2D":
+        if typ in ("sampler2D", "sampler2DShadow"):
             continue
         if typ not in TYPES:
             raise SystemExit(f"unsupported uniform type {typ} {name}")
@@ -107,6 +108,9 @@ def translate(vs, fs):
     block = "layout(set = 0, binding = 0, std140) uniform Params {\n" + "".join(
         f"    {t} {n}{'[%d]' % c if c > 1 else ''};\n" for n, (t, c) in uniforms.items()) + "};\n"
     samplers = sorted(set(re.findall(r'\buniform\s+sampler2D\s+(\w+)\s*;', vs + fs)))
+    shadows = set(re.findall(r'\buniform\s+sampler2DShadow\s+(\w+)\s*;', vs + fs))
+    if shadows - {"shadowMap"} or re.search(r'\bsampler2DShadow\b', vs):
+        raise SystemExit("the only shadow sampler is 'uniform sampler2DShadow shadowMap;' in the fragment shader")
 
     def finish(src, stage, vs_out):
         src = UNI.sub(lambda m: "" if True else m.group(0), src)            # drop loose uniforms (incl. samplers)
@@ -128,6 +132,8 @@ def translate(vs, fs):
         for s in samplers:
             b = int(re.search(r'(\d+)$', s).group(1))
             head += f"layout(set = 1, binding = {b}) uniform sampler2D {s};\n"
+        if stage == "frag" and shadows:   # the sun shadow map shares set 2 with the built-in lights block
+            head += "layout(set = 2, binding = 1) uniform sampler2DShadow shadowMap;\n"
         if stage == "frag":
             head += ("vec4 foundry_FragCoord() { return vec4(gl_FragCoord.x, _screen.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w); }\n")
             src = re.sub(r'\bgl_FragCoord\b', 'foundry_FragCoord()', src)

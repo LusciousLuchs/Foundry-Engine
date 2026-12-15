@@ -78,6 +78,7 @@ void* glProc(const char* name) {
 }
 
 constexpr GLsizei kShadowRes = 2048;
+constexpr GLint kShadowUnit = 7;   // custom shaders read the shadow map here (built-in lit: unit 1)
 constexpr uint32_t kVertBytes = 40u << 20, kUboBytes = 8u << 20, kMaxBlock = 4096;
 
 struct Fbo { GLuint fbo = 0, color = 0, depth = 0; bool colorIsTexture = false; };
@@ -364,11 +365,12 @@ bool GlBackend::createShader(int id, const PortedShader& s) {
     if (!p.prog) return false;
     p.block = s.blockSize;
     glUseProgram(p.prog);
-    for (int i = 0; i < 8; ++i) {   // textureN samples unit N
+    for (int i = 0; i < 7; ++i) {   // textureN samples unit N
         std::string n = "texture" + std::to_string(i);
         GLint l = glGetUniformLocation(p.prog, n.c_str());
         if (l >= 0) glUniform1i(l, i);
     }
+    if (GLint l = glGetUniformLocation(p.prog, "shadowMap"); l >= 0) glUniform1i(l, kShadowUnit);   // the sun's shadow map
     static const uint32_t kBytes[10] = {4, 8, 12, 16, 4, 8, 12, 16, 0, 64};
     for (int i = 0; i < s.nUniforms; ++i) {
         const ShaderUniformInfo& u = s.uniforms[i];
@@ -592,7 +594,7 @@ void GlBackend::endFrame(const FrameInput& in) {
     glDepthMask(GL_TRUE);
     glClearDepth(1.0);
     glClear(GL_DEPTH_BUFFER_BIT);
-    if (in.shadowOn && in.nVerts) {
+    if (in.shadowOn && (in.nVerts || (in.casters && !in.casters->empty()))) {
         glEnable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
         glDisable(GL_BLEND);
@@ -600,12 +602,28 @@ void GlBackend::endFrame(const FrameInput& in) {
         glPolygonOffset(2.0f, 1.5f);
         glUseProgram(shadowProg_);
         glUniformMatrix4fv(shadowVP_, 1, GL_FALSE, in.lights.shadowVP);
-        for (const DrawCmd& d : in.cmds)   // only opaque built-in lit geometry casts shadows
+        for (const DrawCmd& d : in.cmds)   // opaque built-in lit geometry casts shadows
             if (d.pass == 0 && d.kind == kLit && d.topo == Topo::Triangles && d.st.depthTest && d.st.depthWrite && !d.overlay)
                 glDrawArrays(GL_TRIANGLES, GLint(d.first), GLsizei(d.count));
+        // ... and custom draws marked to: each through its own model matrix, from the arena or its mesh.
+        GLuint curVb = vb_;
+        for (const DrawCmd& d : in.cmds) {
+            if (d.caster < 0 || !in.casters || size_t(d.caster) >= in.casters->size()) continue;
+            GLuint want = vb_;
+            if (d.mesh) {
+                if (size_t(d.mesh) > meshes_.size() || !meshes_[size_t(d.mesh - 1)].used) continue;
+                want = meshes_[size_t(d.mesh - 1)].buf;
+            }
+            if (want != curVb) { setAttribs(want); curVb = want; }
+            glUniformMatrix4fv(shadowVP_, 1, GL_FALSE, (*in.casters)[size_t(d.caster)].data());
+            glDrawArrays(GL_TRIANGLES, GLint(d.first), GLsizei(d.count));
+        }
+        if (curVb != vb_) setAttribs(vb_);
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
     glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, shadowTex_);
+    glActiveTexture(GL_TEXTURE0 + kShadowUnit);
     glBindTexture(GL_TEXTURE_2D, shadowTex_);
     glActiveTexture(GL_TEXTURE0);
 

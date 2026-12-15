@@ -46,6 +46,7 @@ struct DrawCmd {
     int shader = 0, segment = -1, texture = 0, mesh = 0;
     uint8_t pass = 0;                // 0 = window, k > 0 = passes[k]
     uint32_t first = 0, count = 0, uboOffset = 0;
+    int32_t caster = -1;             // custom draws that cast sun shadows: index into FrameInput::casters
 };
 
 struct PassInfo { int target = 0; float clear[4]{0, 0, 0, 1}; bool clearSet = false; };
@@ -69,7 +70,16 @@ struct FrameInput {
     const LightsBlock& lights;
     bool shadowOn = false;
     bool capture = false;            // read the presented image back (takeCapture)
+    // Custom draws that cast sun shadows (DrawCmd::caster): the sun's view-projection times each one's model matrix
+    // (GL convention, like LightsBlock::shadowVP), for drawing its vertices into the shadow map.
+    const std::vector<std::array<float, 16>>* casters = nullptr;
 };
+
+// Custom shaders that take the sun's shadow declare `uniform sampler2DShadow shadowMap;` (the backend binds the shadow
+// map to it), `uniform mat4 shadowMatrix;` (world -> the map's texture coordinates and depth, for whichever API runs)
+// and `uniform vec4 shadowParams;` (x: 1 when shadows are on, y: one texel in texture coordinates, z: one texel in
+// world units); the front end fills the last two. Look-up: c = (shadowMatrix * vec4(world, 1)).xyz, then
+// texture(shadowMap, vec3(c.xy, c.z)), lit where 1.
 
 struct ClipConvention { bool flipY = false, halfZ = false; };
 

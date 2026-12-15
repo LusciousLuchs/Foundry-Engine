@@ -311,18 +311,20 @@ bool D3D12Backend::init(platform::Window& win) {
     // root signature
     D3D12_DESCRIPTOR_RANGE srvRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND};
     D3D12_DESCRIPTOR_RANGE smpRange{D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 1, 0, 0, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND};
-    D3D12_ROOT_PARAMETER params[4]{};
+    D3D12_DESCRIPTOR_RANGE shadowRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 0, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND};   // t1: sun shadow map for custom shaders
+    D3D12_ROOT_PARAMETER params[5]{};
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; params[0].Descriptor = {0, 0}; params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; params[1].Descriptor = {1, 0}; params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; params[2].DescriptorTable = {1, &srvRange}; params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; params[3].DescriptorTable = {1, &smpRange}; params[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    params[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; params[4].DescriptorTable = {1, &shadowRange}; params[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     D3D12_STATIC_SAMPLER_DESC shadowSmp{};
     shadowSmp.Filter = D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
     shadowSmp.AddressU = shadowSmp.AddressV = shadowSmp.AddressW = D3D12_TEXTURE_ADDRESS_MODE_BORDER;
     shadowSmp.ComparisonFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
     shadowSmp.BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE;
     shadowSmp.MaxLOD = 0; shadowSmp.ShaderRegister = 1; shadowSmp.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-    D3D12_ROOT_SIGNATURE_DESC rsd{4, params, 1, &shadowSmp, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
+    D3D12_ROOT_SIGNATURE_DESC rsd{5, params, 1, &shadowSmp, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
     Com<ID3DBlob> blob, err;
     if (FAILED(serializeRoot(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, blob.put(), err.put()))) {
         std::fprintf(stderr, "renderer: Direct3D 12 root signature: %s\n", err ? static_cast<const char*>(err->GetBufferPointer()) : "?");
@@ -802,7 +804,7 @@ void D3D12Backend::endFrame(const FrameInput& in) {
         D3D12_CPU_DESCRIPTOR_HANDLE dsv = dsvHeap_.cpu(shadowDsv_);
         l->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
         l->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
-        if (in.shadowOn && in.nVerts) {
+        if (in.shadowOn && (in.nVerts || (in.casters && !in.casters->empty()))) {
             D3D12_VIEWPORT vp{0, 0, float(kShadowRes), float(kShadowRes), 0, 1};
             D3D12_RECT sc{0, 0, LONG(kShadowRes), LONG(kShadowRes)};
             l->RSSetViewports(1, &vp);
@@ -814,10 +816,25 @@ void D3D12Backend::endFrame(const FrameInput& in) {
             for (const DrawCmd& d : in.cmds)   // only opaque built-in lit geometry casts shadows
                 if (d.pass == 0 && d.kind == kLit && d.topo == Topo::Triangles && d.st.depthTest && d.st.depthWrite && !d.overlay)
                     l->DrawInstanced(d.count, 1, d.first, 0);
+            D3D12_GPU_VIRTUAL_ADDRESS cur = arenaView.BufferLocation;
+            for (const DrawCmd& d : in.cmds) {   // custom draws flagged as casters, each with its own light x model
+                if (d.caster < 0 || !in.casters || size_t(d.caster) >= in.casters->size()) continue;
+                D3D12_VERTEX_BUFFER_VIEW view = arenaView;
+                if (d.mesh) {
+                    if (size_t(d.mesh) > meshes_.size() || !meshes_[size_t(d.mesh - 1)].used) continue;
+                    const GpuMesh& gm = meshes_[size_t(d.mesh - 1)];
+                    ID3D12Resource* mb = gm.dynamic ? gm.buf[slot_].get() : gm.buf[0].get();
+                    view = {mb->GetGPUVirtualAddress(), std::max(gm.n, 1u) * UINT(sizeof(Vertex)), UINT(sizeof(Vertex))};
+                }
+                if (view.BufferLocation != cur) { l->IASetVertexBuffers(0, 1, &view); cur = view.BufferLocation; }
+                l->SetGraphicsRootConstantBufferView(0, putConst((*in.casters)[size_t(d.caster)].data(), 64));
+                l->DrawInstanced(d.count, 1, d.first, 0);
+            }
         }
         b = transition(shadow_.get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         l->ResourceBarrier(1, &b);
     }
+    l->SetGraphicsRootDescriptorTable(4, srvHeap_.gpu(shadowSrv_));   // custom shaders read the shadow map at t1
 
     // ---- passes ----
     auto drawPass = [&](int passIndex, UINT W, UINT H) {

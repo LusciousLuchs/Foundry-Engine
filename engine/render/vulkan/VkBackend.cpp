@@ -187,9 +187,9 @@ bool VkBackend::createPipelineLayouts() {
     VkPipelineLayoutCreateInfo l2{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     l2.pushConstantRangeCount = 1; l2.pPushConstantRanges = &uiPc;
     if (f.vkCreatePipelineLayout(dev, &l2, nullptr, &uiLayout_) != VK_SUCCESS) return false;
-    VkDescriptorSetLayout cs[2] = {dynLayout_, texLayout_};
+    VkDescriptorSetLayout cs[3] = {dynLayout_, texLayout_, lightLayout_};   // set 2: lights + sun shadow map
     VkPipelineLayoutCreateInfo l3{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    l3.setLayoutCount = 2; l3.pSetLayouts = cs;
+    l3.setLayoutCount = 3; l3.pSetLayouts = cs;
     if (f.vkCreatePipelineLayout(dev, &l3, nullptr, &customLayout_) != VK_SUCCESS) return false;
     VkPushConstantRange shPc{VK_SHADER_STAGE_VERTEX_BIT, 0, 64};
     VkPipelineLayoutCreateInfo l4{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -573,7 +573,7 @@ void VkBackend::endFrame(const FrameInput& in) {
         VkRect2D ssc{{0, 0}, {kShadowRes, kShadowRes}};
         f.vkCmdSetViewport(cmd, 0, 1, &svp);
         f.vkCmdSetScissor(cmd, 0, 1, &ssc);
-        if (in.shadowOn && in.nVerts) {
+        if (in.shadowOn && (in.nVerts || (in.casters && !in.casters->empty()))) {
             VkDeviceSize off = 0;
             f.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipe_);
             f.vkCmdPushConstants(cmd, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, 64, in.lights.shadowVP);
@@ -581,6 +581,19 @@ void VkBackend::endFrame(const FrameInput& in) {
             for (const DrawCmd& c2 : in.cmds)   // only opaque built-in lit geometry casts shadows
                 if (c2.pass == 0 && c2.kind == kLit && c2.topo == Topo::Triangles && c2.st.depthTest && c2.st.depthWrite && !c2.overlay)
                     f.vkCmdDraw(cmd, c2.count, 1, c2.first, 0);
+            VkBuffer curVb = R.verts.buffer;
+            for (const DrawCmd& c2 : in.cmds) {   // custom draws flagged as casters, each with its own light x model
+                if (c2.caster < 0 || !in.casters || size_t(c2.caster) >= in.casters->size()) continue;
+                VkBuffer vb = R.verts.buffer;
+                if (c2.mesh) {
+                    if (size_t(c2.mesh) > meshes_.size() || !meshes_[size_t(c2.mesh - 1)].used) continue;
+                    const GpuMesh& gm = meshes_[size_t(c2.mesh - 1)];
+                    vb = gm.dynamic ? gm.buf[slot_].buffer : gm.buf[0].buffer;
+                }
+                if (vb != curVb) { f.vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &off); curVb = vb; }
+                f.vkCmdPushConstants(cmd, shadowLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, 64, (*in.casters)[size_t(c2.caster)].data());
+                f.vkCmdDraw(cmd, c2.count, 1, c2.first, 0);
+            }
         }
         f.vkCmdEndRendering(cmd);
         ctx_.imageBarrier(cmd, shadow_.image, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
@@ -635,6 +648,7 @@ void VkBackend::endFrame(const FrameInput& in) {
                 if (lastKind != kUi) f.vkCmdPushConstants(cmd, uiLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, 12, uiPc);
             } else {
                 f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, customLayout_, 0, 1, &R.dynSet, 1, &c.uboOffset);
+                if (lastKind != kCustom) f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, customLayout_, 2, 1, &R.lightSet, 0, nullptr);
                 if (c.texture != lastTex) {
                     const Texture* t = tex(c.texture);
                     if (!t) t = tex(1);

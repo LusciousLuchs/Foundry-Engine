@@ -128,6 +128,8 @@ int Renderer::createShader(const PortedShader& p) {
         else if (!std::strcmp(u.name, "matProjection")) s.offProj = off;
         else if (!std::strcmp(u.name, "colDiffuse")) s.offDiffuse = off;
         else if (!std::strcmp(u.name, "_screen")) s.offScreen = off;
+        else if (!std::strcmp(u.name, "shadowMatrix")) s.offShadowMatrix = off;
+        else if (!std::strcmp(u.name, "shadowParams")) s.offShadowParams = off;
     }
     const int id = int(shaders_.size()) + 1;
     if (!be_->createShader(id, p)) { std::fprintf(stderr, "shader %s: %s can't use it\n", p.name, apiName(be_->api())); return 0; }
@@ -219,6 +221,7 @@ bool Renderer::beginFrame(float r, float g, float b, float a) {
     setClear(r, g, b, a);
     nVerts_ = 0; uboUsed_ = 0; nPoint_ = 0; lights_.counts[0] = 0;
     cmds_.clear(); segs_.clear(); curSeg_ = -1; overlay_ = false; inFrame_ = true;
+    casterModels_.clear();
     st_ = State{};
     return true;
 }
@@ -351,6 +354,8 @@ uint32_t Renderer::snapshotUniforms(int shader, const StdUniforms& u) {
     put(s.offDiffuse, u.diffuse, 16);
     float screen[2] = {float(targetWidth()), float(targetHeight())};
     put(s.offScreen, screen, 8);
+    put(s.offShadowMatrix, shadowTex_, 64);
+    put(s.offShadowParams, lights_.shadowParams, 16);
     uint32_t off = uboUsed_;
     uboUsed_ += slice;
     return off;
@@ -364,6 +369,7 @@ void Renderer::drawCustom(int shader, const Vertex* v, uint32_t n, Topo topo, co
     std::memcpy(verts_ + nVerts_, v, size_t(n) * sizeof(Vertex));
     Cmd c{}; c.kind = kCustom; c.topo = topo; c.st = st_; c.shader = shader; c.texture = texture > 0 ? texture : 1;
     c.first = nVerts_; c.count = n; c.uboOffset = off; c.pass = uint8_t(curPass_);
+    c.caster = addCaster(u, topo);
     nVerts_ += n;
     cmds_.push_back(c);
 }
@@ -455,6 +461,7 @@ void Renderer::drawCustomMesh(int shader, int mesh, Topo topo, const StdUniforms
     if (off == ~0u) { dropped_ += m.count; return; }
     Cmd c{}; c.kind = kCustom; c.topo = topo; c.st = st_; c.shader = shader; c.texture = texture > 0 ? texture : 1;
     c.mesh = mesh; c.first = 0; c.count = m.count; c.uboOffset = off; c.pass = uint8_t(curPass_);
+    c.caster = addCaster(u, topo);
     cmds_.push_back(c);
 }
 
@@ -462,6 +469,7 @@ void Renderer::setSun(float dx, float dy, float dz, float r, float g, float b, f
     float l = std::sqrt(dx * dx + dy * dy + dz * dz); if (l == 0) l = 1;
     lights_.sunDir[0] = dx / l; lights_.sunDir[1] = dy / l; lights_.sunDir[2] = dz / l; lights_.sunDir[3] = 0;
     lights_.sunColor[0] = r * k; lights_.sunColor[1] = g * k; lights_.sunColor[2] = b * k; lights_.sunColor[3] = 0;
+    updateShadow();
 }
 void Renderer::setAmbient(const float sky[3], const float gnd[3]) {
     for (int i = 0; i < 3; ++i) { lights_.ambSky[i] = sky[i]; lights_.ambGround[i] = gnd[i]; }
@@ -476,24 +484,63 @@ bool Renderer::addPointLight(float x, float y, float z, float range, float r, fl
 
 static constexpr uint32_t kShadowRes = 2048;   // every backend's shadow map
 
+static compat::Matrix fromFloats(const float f[16]) {
+    compat::Matrix m;
+    m.m0 = f[0]; m.m1 = f[1]; m.m2 = f[2]; m.m3 = f[3]; m.m4 = f[4]; m.m5 = f[5]; m.m6 = f[6]; m.m7 = f[7];
+    m.m8 = f[8]; m.m9 = f[9]; m.m10 = f[10]; m.m11 = f[11]; m.m12 = f[12]; m.m13 = f[13]; m.m14 = f[14]; m.m15 = f[15];
+    return m;
+}
+
+// The sun's view of the shadowed sphere (GL convention; each backend converts it). Its centre moves in whole texels
+// across the sun's view, so shadows hold still as the camera moves instead of crawling.
+void Renderer::updateShadow() {
+    using namespace foundry::compat;
+    const Vector3 d = Vector3Normalize({lights_.sunDir[0], lights_.sunDir[1], lights_.sunDir[2]});
+    const Vector3 up = std::fabs(d.y) > 0.98f ? Vector3{1, 0, 0} : Vector3{0, 1, 0};
+    const Matrix view = MatrixLookAt({0, 0, 0}, d, up);   // looking along the light
+    const float r = std::max(shadowR_, 0.01f), texel = 2.0f * r / float(kShadowRes);
+    Vector3 c = Vector3Transform({shadowC_[0], shadowC_[1], shadowC_[2]}, view);
+    c.x = std::floor(c.x / texel) * texel;
+    c.y = std::floor(c.y / texel) * texel;
+    // Depth from well on the sun's side of the sphere (tall things out there still cast into it) to its far side.
+    const Matrix lvp = MatrixMultiply(view, MatrixOrtho(c.x - r, c.x + r, c.y - r, c.y + r, -c.z - 3.0f * r, -c.z + 2.0f * r));
+    const float16 m = MatrixToFloatV(lvp);
+    std::memcpy(lights_.shadowVP, m.v, 64);
+    lights_.shadowParams[0] = shadowOn_ ? 1.0f : 0.0f;
+    lights_.shadowParams[1] = 1.0f / float(kShadowRes);
+    lights_.shadowParams[2] = texel;
+    // For custom shaders: straight to the map's texture coordinates and depth. Rows run up the map in OpenGL and
+    // down it elsewhere (the other APIs' shadow passes flip y); depth is 0..1 everywhere.
+    const bool gl = be_ && be_->api() == Api::OpenGL;
+    Matrix bias = MatrixIdentity();
+    bias.m0 = 0.5f; bias.m5 = gl ? 0.5f : -0.5f; bias.m10 = 0.5f;
+    bias.m12 = 0.5f; bias.m13 = 0.5f; bias.m14 = 0.5f;
+    const float16 t = MatrixToFloatV(MatrixMultiply(lvp, bias));
+    std::memcpy(shadowTex_, t.v, 64);
+}
+
+int32_t Renderer::addCaster(const StdUniforms& u, Topo topo) {
+    if (!casting_ || !shadowOn_ || topo != Topo::Triangles || curPass_ != 0 || !st_.depthWrite) return -1;
+    std::array<float, 16> m;
+    std::memcpy(m.data(), u.model, 64);
+    casterModels_.push_back(m);
+    return int32_t(casterModels_.size() - 1);
+}
+
 void Renderer::endFrame() {
     if (!inFrame_) return;
-    // The sun's view of the scene, for the shadow map (GL convention; each backend converts it).
+    updateShadow();
+    casters_.resize(casterModels_.size());
     {
         using namespace foundry::compat;
-        Vector3 d = Vector3Normalize({lights_.sunDir[0], lights_.sunDir[1], lights_.sunDir[2]});
-        Vector3 c{shadowC_[0], shadowC_[1], shadowC_[2]};
-        Vector3 up = std::fabs(d.y) > 0.98f ? Vector3{1, 0, 0} : Vector3{0, 1, 0};
-        Vector3 eye = Vector3Subtract(c, Vector3Scale(d, shadowR_ * 2.0f));
-        Matrix lvp = MatrixMultiply(MatrixLookAt(eye, c, up), MatrixOrtho(-shadowR_, shadowR_, -shadowR_, shadowR_, 0.1, shadowR_ * 4.0));
-        float16 m = MatrixToFloatV(lvp);
-        std::memcpy(lights_.shadowVP, m.v, 64);
-        lights_.shadowParams[0] = shadowOn_ ? 1.0f : 0.0f;
-        lights_.shadowParams[1] = 1.0f / float(kShadowRes);
-        lights_.shadowParams[2] = 2.0f * shadowR_ / float(kShadowRes);
+        const Matrix lvp = fromFloats(lights_.shadowVP);
+        for (size_t i = 0; i < casterModels_.size(); ++i) {
+            const float16 m = MatrixToFloatV(MatrixMultiply(fromFloats(casterModels_[i].data()), lvp));
+            std::memcpy(casters_[i].data(), m.v, 64);
+        }
     }
     const bool shot = !shotPath_.empty();
-    FrameInput in{cmds_, segs_, passes_, nVerts_, uboUsed_, lights_, shadowOn_, shot};
+    FrameInput in{cmds_, segs_, passes_, nVerts_, uboUsed_, lights_, shadowOn_, shot, &casters_};
     be_->endFrame(in);
     inFrame_ = false;
     if (dropped_) { std::fprintf(stderr, "renderer: dropped %u vertices (buffer full)\n", dropped_); dropped_ = 0; }

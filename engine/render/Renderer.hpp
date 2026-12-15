@@ -13,6 +13,7 @@
 // Built-in lighting: sun + hemisphere ambient + 8 point lights, Blinn-Phong, ACES, sun shadow map.
 #include "platform/Window.hpp"
 #include "render/Backend.hpp"
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -122,9 +123,14 @@ public:
     bool addPointLight(float x, float y, float z, float range, float r, float g, float b, float intensity);
     void setShadows(bool enabled, float cx, float cy, float cz, float radius) {
         shadowOn_ = enabled; shadowC_[0] = cx; shadowC_[1] = cy; shadowC_[2] = cz; shadowR_ = radius;
+        updateShadow();
     }
-    void setShadowsEnabled(bool on) { shadowOn_ = on; }
+    void setShadowsEnabled(bool on) { shadowOn_ = on; updateShadow(); }
     bool shadowsEnabled() const { return shadowOn_; }
+    // Custom-shader draws made while this is on cast sun shadows (opaque triangles in the window pass; the shader's
+    // own vertex positions times the draw's model matrix). Built-in lit geometry always does.
+    void setShadowCasting(bool on) { casting_ = on; }
+    bool shadowCasting() const { return casting_; }
 
     void setVsync(bool on) { if (be_) be_->setVsync(on); }
     void setMsaa(bool on) { if (be_) be_->setMsaa(on); }   // 4x multisampling of the window pass (render targets stay single-sampled)
@@ -146,6 +152,7 @@ private:
         const PortedShader* src = nullptr;
         std::vector<uint8_t> block;
         int offMvp = -1, offModel = -1, offNormal = -1, offView = -1, offProj = -1, offDiffuse = -1, offScreen = -1;
+        int offShadowMatrix = -1, offShadowParams = -1;
     };
     struct Texture { int w = 0, h = 0, mips = 1, filter = 1, wrap = 0; bool used = false, useMips = false, external = false; };
     struct GpuMesh { std::vector<Vertex> cpu; uint32_t count = 0; bool dynamic = false, used = false, dirty = false; };
@@ -156,6 +163,8 @@ private:
     bool sameBatch(const Cmd& a, const Cmd& b) const;
     State drawState() const;
     uint32_t snapshotUniforms(int shader, const StdUniforms& u);
+    void updateShadow();          // the sun's view of the scene, from its direction and the shadowed sphere
+    int32_t addCaster(const StdUniforms& u, Topo topo);
     void writeShot(const std::string& path, const std::vector<uint8_t>& px, uint32_t w, uint32_t h);
     int newTextureSlot();
 
@@ -179,10 +188,12 @@ private:
     std::string shotPath_;
     ImageWriter writer_;
 
-    bool shadowOn_ = true;
+    bool shadowOn_ = true, casting_ = false;
     float shadowC_[3] = {0, 0, 0};
     float shadowR_ = 16.0f;
     LightsBlock lights_{};
+    float shadowTex_[16]{};                              // world -> shadow map texture coordinates (this API's)
+    std::vector<std::array<float, 16>> casterModels_, casters_;
     int nPoint_ = 0;
 };
 
