@@ -10,8 +10,10 @@ float sunShadow(vec3 p, vec3 n){ if(shadowParams.x<0.5) return 1.0;
  vec3 c=(shadowMatrix*vec4(p+n*shadowParams.z*1.5,1.0)).xyz;
  float edge=max(abs(c.x-0.5),abs(c.y-0.5))*2.0;
  if(edge>=1.0||c.z>=1.0) return 1.0;
- float s=0.0; for(int x=-1;x<=1;++x) for(int y=-1;y<=1;++y) s+=textureLod(shadowMap,vec3(c.xy+vec2(float(x),float(y))*shadowParams.y,c.z),0.0);
- return mix(s/9.0,1.0,smoothstep(0.8,1.0,edge)); }
+ vec2 o=vec2(0.5*shadowParams.y,-0.5*shadowParams.y);   // four filtered taps: a smooth 3x3 texel footprint
+ float s=textureLod(shadowMap,vec3(c.xy+o.xx,c.z),0.0)+textureLod(shadowMap,vec3(c.xy+o.xy,c.z),0.0)
+        +textureLod(shadowMap,vec3(c.xy+o.yx,c.z),0.0)+textureLod(shadowMap,vec3(c.xy+o.yy,c.z),0.0);
+ return mix(s*0.25,1.0,smoothstep(0.8,1.0,edge)); }
 void main(){ vec4 tex=texture(texture0,fragTexCoord); vec3 n=normalize(fragNormal);
  vec3 base=tex.rgb*colDiffuse.rgb*fragColor.rgb;
  vec3 V=normalize(viewPos-fragPos);
