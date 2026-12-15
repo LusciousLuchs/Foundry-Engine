@@ -511,6 +511,7 @@ void Renderer::updateShadow() {
     lights_.shadowParams[0] = shadowOn_ ? 1.0f : 0.0f;
     lights_.shadowParams[1] = 1.0f / float(kShadowRes);
     lights_.shadowParams[2] = texel;
+    lights_.shadowParams[3] = shadowStrength_;
     // For custom shaders: straight to the map's texture coordinates and depth. Rows run up the map in OpenGL and
     // down it elsewhere (the other APIs' shadow passes flip y); depth is 0..1 everywhere.
     const bool gl = be_ && be_->api() == Api::OpenGL;

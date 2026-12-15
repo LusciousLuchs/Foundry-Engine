@@ -350,6 +350,7 @@ void SetShadowBounds(Vector3 center, float radius);   // sun shadow map covers t
 void EnableShadows(bool enabled);
 void SetShadowCasting(bool on);   // custom-shader triangle draws cast sun shadows while on (default off)
 void SetShadowOnly(bool on);      // while on, casting draws go only into the shadow map (things out of view)
+void SetShadowStrength(float k);  // 0..1, for custom shaders (shadowParams.w): fade shadows as the sun sets
 bool AddPointLight(Vector3 position, float range, Color color, float intensity);   // per frame
 
 // ---- Foundry graphics API selection (no raylib equivalent) ----

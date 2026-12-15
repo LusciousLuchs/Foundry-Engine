@@ -134,6 +134,8 @@ public:
     // While on, custom draws go only into the shadow map: for things out of the camera's view whose shadows fall
     // into it. A draw that can't cast (casting off, lines, no depth write, a render target) is then drawn nowhere.
     void setShadowOnly(bool on) { shadowOnly_ = on; }
+    // How dark custom shaders make the shadows, 0..1 (shadowParams.w): to fade them out as the sun sets.
+    void setShadowStrength(float k) { shadowStrength_ = k < 0 ? 0 : k > 1 ? 1 : k; updateShadow(); }
     bool shadowOnly() const { return shadowOnly_; }
 
     void setVsync(bool on) { if (be_) be_->setVsync(on); }
@@ -194,6 +196,7 @@ private:
     ImageWriter writer_;
 
     bool shadowOn_ = true, casting_ = false, shadowOnly_ = false;
+    float shadowStrength_ = 1.0f;
     static constexpr uint8_t kShadowOnlyPass = 0xFF;   // no pass draws it; the shadow pass draws every caster
     float shadowC_[3] = {0, 0, 0};
     float shadowR_ = 16.0f;

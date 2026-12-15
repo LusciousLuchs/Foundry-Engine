@@ -885,6 +885,7 @@ void SetShadowBounds(Vector3 c, float r) { S().rend.setShadows(S().rend.shadowsE
 void EnableShadows(bool on) { S().rend.setShadowsEnabled(on); }
 void SetShadowCasting(bool on) { S().rend.setShadowCasting(on); }
 void SetShadowOnly(bool on) { S().rend.setShadowOnly(on); }
+void SetShadowStrength(float k) { S().rend.setShadowStrength(k); }
 bool AddPointLight(Vector3 p, float range, Color c, float k) {
     auto lin = [](unsigned char v) { return std::pow(v / 255.0f, 2.2f); };
     return S().rend.addPointLight(p.x, p.y, p.z, range, lin(c.r), lin(c.g), lin(c.b), k);

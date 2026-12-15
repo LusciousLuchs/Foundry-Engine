@@ -13,7 +13,7 @@ float sunShadow(vec3 p, vec3 n){ if(shadowParams.x<0.5) return 1.0;
  vec2 o=vec2(0.5*shadowParams.y,-0.5*shadowParams.y);   // four filtered taps: a smooth 3x3 texel footprint
  float s=textureLod(shadowMap,vec3(c.xy+o.xx,c.z),0.0)+textureLod(shadowMap,vec3(c.xy+o.xy,c.z),0.0)
         +textureLod(shadowMap,vec3(c.xy+o.yx,c.z),0.0)+textureLod(shadowMap,vec3(c.xy+o.yy,c.z),0.0);
- return mix(s*0.25,1.0,smoothstep(0.8,1.0,edge)); }
+ return mix(1.0,mix(s*0.25,1.0,smoothstep(0.8,1.0,edge)),shadowParams.w); }
 void main(){ vec4 tex=texture(texture0,fragTexCoord); vec3 n=normalize(fragNormal);
  vec3 base=tex.rgb*colDiffuse.rgb*fragColor.rgb;
  vec3 V=normalize(viewPos-fragPos);

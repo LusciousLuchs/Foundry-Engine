@@ -78,7 +78,7 @@ struct FrameInput {
 // Custom shaders that take the sun's shadow declare `uniform sampler2DShadow shadowMap;` (the backend binds the shadow
 // map to it), `uniform mat4 shadowMatrix;` (world -> the map's texture coordinates and depth, for whichever API runs)
 // and `uniform vec4 shadowParams;` (x: 1 when shadows are on, y: one texel in texture coordinates, z: one texel in
-// world units); the front end fills the last two. Look-up: c = (shadowMatrix * vec4(world, 1)).xyz, then
+// world units, w: how dark the game wants them, 0..1); the front end fills the last two. Look-up: c = (shadowMatrix * vec4(world, 1)).xyz, then
 // texture(shadowMap, vec3(c.xy, c.z)), lit where 1.
 
 struct ClipConvention { bool flipY = false, halfZ = false; };
